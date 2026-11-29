@@ -1,0 +1,168 @@
+{
+  "contract": "IntentChainer",
+  "version": "INTENT_CHAINER_V5",
+  "address": "0xF20505bCec0d02E1E107d5305f6282A97Aee9138",
+  "deployer": "0xF78F0f828ed32F6DD135AF03fba362a290b6F860",
+  "create3Deployer": "0xC6BAd1EbAF366288dA6FB5689119eDd695a66814",
+  "create3Salt": "0x85006fdf107bb964ab7f02277015048127cc92529b6e44c8a1c17044f83be05b",
+  "deployCalldataKeccak": "0x30e7c943b0e0484cebf18d1ea8fc675db8e41f6f77993e730accc12cbf1518fa",
+  "deployCalldataBytes": 11140,
+  "initCodeKeccak": "0xa1ad54d2769de0f80dc0695080955f2af293ac09e022d7fbddda2cb403b27a5e",
+  "initCodeBytes": 11033,
+  "sourceCommit": "4d0c05e05ce0615107baa0b702e7d6bf1d39104a",
+  "implementationCommit": "4ed1aa148492a91f7ada5a25b20a35ddccf40d09",
+  "runtimeCodeHash": "0xf316a0906279a6d5f4f3892ed4d5914bbfd6492c4561b61d061edc58dd950a0b",
+  "runtimeBytes": 11001,
+  "compiler": {
+    "version": "0.8.27",
+    "optimizerRuns": 1000000,
+    "viaIR": true,
+    "evmVersion": "paris",
+    "cborMetadata": false,
+    "bytecodeHash": "none"
+  },
+  "verifiedAt": "2026-11-29T23:26:28.000Z",
+  "verification": [
+    "Deploy transaction on every chain: receipt status success, from the deployer, to the CREATE3 deployer, input 11,140 bytes with the keccak above. Each transaction hash was cross-checked against Blockscout (creation_transaction_hash) or the Etherscan-family creator link, and the receipt was re-read over RPC.",
+    "Full deployed runtime byte-for-byte match on all 14 chains: eth_getCode keccak equals runtimeCodeHash (11,001 bytes) at the deployment block and at latest, and the address has no code at the block before.",
+    "Local rebuild with solc 0.8.27 (Foundry 1.10.1, forge build contracts/chain/IntentChainer.sol): init code keccak equals initCodeKeccak and runtime keccak equals runtimeCodeHash, from sourceCommit, from implementationCommit and from main (e2e397597a52e7ea77b89b522b5d7480f037ab8a and later).",
+    "CREATE3 prediction on all 14 chains: C3.deployedAddress(0x, deployer, create3Salt) returns the address; the CREATE3 deployer code (3,164 bytes) has the same codehash as on Base.",
+    "WAD, MAX_ITEMS and MIN_DEADLINE_BUFFER read-only calls return 1e18, 8 and 300 on all 14 chains.",
+    "SHA-256 and MODEXP precompile probes via eth_call succeed on all 14 chains."
+  ],
+  "chains": [
+    {
+      "chainId": 1,
+      "name": "Ethereum",
+      "transactionHash": "0xb4324b35e067c7883134a828f4fdffa4674cfdcebadb2f4bf40d31237d9ad5e2",
+      "blockNumber": 26242640,
+      "blockHash": "0x40345022fbfb4ed63a2c9bcfc3ac962803e3264cc0b0a074d9467db8e43dade7",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
+      "chainId": 10,
+      "name": "Optimism",
+      "transactionHash": "0x0620d0bb357691d0f48a4cb450269d9dd065b645e8f72e36e13728abd481044b",
+      "blockNumber": 158503481,
+      "blockHash": "0x8039421618a5b08ff286c4d70e2912f8630e12d1bba9a376937db63f9dd5355c",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
+      "chainId": 56,
+      "name": "BNB Chain",
+      "transactionHash": "0x614563e513944998313962d7739b994a3ccf5eb2f4cb5269c773cdab4b232d86",
+      "blockNumber": 128982569,
+      "blockHash": "0x61aeafd6fbab45fe5569d25c25db1c5cd979d34e5c5b15ba16c1b3c20e5221fc",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
+      "chainId": 130,
+      "name": "Unichain",
+      "transactionHash": "0x47b9b968df700c50aa711d5c8f8214f3abfcfccdc9605d1c6b2bdb2c0bdbd383",
+      "blockNumber": 61857400,
+      "blockHash": "0xc72d6b616f2b4555018144ad64e33e1d49756e83d884f4467ddf5999ee2af6f1",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
+      "chainId": 137,
+      "name": "Polygon",
+      "transactionHash": "0x79f9ba401d5d4f8e579f0b107eeb49f002dc362edbd739c629cd68fdba29f9d0",
+      "blockNumber": 95933601,
+      "blockHash": "0x59a0eef3781d4db726c06c608a9d9ec896c5113be5a9433ef797e3dd8fcb08a2",
+      "gasUsed": "2582290",
+      "status": "verified"
+    },
+    {
+      "chainId": 143,
+      "name": "Monad",
+      "transactionHash": "0x7b9d2c8920468e2676fecb48d55bc4071062b2e1a48eae545169162419e6b02f",
+      "blockNumber": 115392673,
+      "blockHash": "0x22cb42e9287d7cf64b761be73d4464e32b464ac7f7ec47a639241ab93533a0b3",
+      "gasUsed": "3564637",
+      "status": "verified"
+    },
+    {
+      "chainId": 146,
+      "name": "Sonic",
+      "transactionHash": "0xadff189948b419e0f11e043da3de5559e86dc78e1641389eab13e03eb7ad53a6",
+      "blockNumber": 81419867,
+      "blockHash": "0x7754ec3fb55e4e3128c177049b9932a09a7fff0cf652a33d1fb55d70020e687c",
+      "gasUsed": "2679768",
+      "status": "verified"
+    },
+    {
+      "chainId": 480,
+      "name": "World Chain",
+      "transactionHash": "0x496ef5d0ddf39c043736700374baaebb87a5839f80572bd939f687a37794b6fc",
+      "blockNumber": 36635085,
+      "blockHash": "0xd6d21c7a1d91f72233a88ad8f7102f899aeece60d6a2778a6324b7a1dad5ecb9",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
+      "chainId": 999,
+      "name": "HyperEVM",
+      "transactionHash": "0x677a57119457748af2a4f25ae8f2c4ef8ff01f695363d7d73a2bc7022bdc42e0",
+      "blockNumber": 49154965,
+      "blockHash": "0x377f06086979107454e3dc7008179fbd8f98d97ccfcfce4f3b580f80da08dbf2",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
+      "chainId": 8453,
+      "name": "Base",
+      "transactionHash": "0x21303e5eb6dfdc7a13e2867721d0ccac28c65317d421a07cf104355261313da8",
+      "blockNumber": 52908121,
+      "blockHash": "0xad4129237d7e878a06884e41c638556da498b46fe406646d2f3e4deb1f51e7d5",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
+      "chainId": 9745,
+      "name": "Plasma",
+      "transactionHash": "0xaf26d414952e389a22575b4a6c5adaaad78801c07367e13b3163a3099503a912",
+      "blockNumber": 35664441,
+      "blockHash": "0x11c4eaec098d2577d3a72a05aa1f2342fcbc8b0bc151faa32a3b6589c025708d",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
+      "chainId": 42161,
+      "name": "Arbitrum One",
+      "transactionHash": "0xdbe1ac6305b3c18212e3717657537316056c200ef70636779961eb23bb56c497",
+      "blockNumber": 516989928,
+      "blockHash": "0xa40cfe1ad91f05f8ae49153d16de738c869398d2cce467d9701bd69615729128",
+      "gasUsed": "2597777",
+      "status": "verified"
+    },
+    {
+      "chainId": 42220,
+      "name": "Celo",
+      "transactionHash": "0x9543dcee1b7055734d41ca369fe6ef2a4f357badebb9ae0f6fad4725df4b7eb7",
+      "blockNumber": 80705090,
+      "blockHash": "0x70456db889c340457344db9376da8a383de05e85169cb36e9a19fe09093c085a",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
+      "chainId": 57073,
+      "name": "Ink",
+      "transactionHash": "0x64f9169254cc214bfb2f329709754cef0057880e0349441c28922794db007a2a",
+      "blockNumber": 59107447,
+      "blockHash": "0xff6d1fe9df8b9bed0d43724aeaeb49d50c9ba35727f9372213744c5614ce047d",
+      "gasUsed": "2581450",
+      "status": "verified"
+    }
+  ],
+  "deploymentNotes": [
+    "Deployed on 2026-10-21 between 17:59 and 18:05 UTC from 0xF78F0f828ed32F6DD135AF03fba362a290b6F860: one deploy(initCode, salt) call to the CREATE3 deployer per chain, with identical calldata on all 14 chains (deployCalldataKeccak). No constructor arguments.",
+    "The root SALT behind create3Salt was not recorded, so the rollout script cannot re-derive this address from SALT. To deploy V5 on another chain at the same address, run the script from the same deployer key with CHAINER_CREATE3_SALT set to create3Salt; it is used as the CREATE3 salt as is, and the dry run must predict the address above before --broadcast is added.",
+    "Arc (5042) has INTENT_CHAINER_V4 only (see intent-chainer-v4.json); V5 is not deployed there.",
+    "sourceCommit is the head of PR #438 (branch feat/intent-chainer, no longer on origin; reachable as refs/pull/438/head). Its source files are byte-identical to the IntentChainer source verified on Base Blockscout. implementationCommit is the first commit whose build gives these bytes. main since e2e397597a52e7ea77b89b522b5d7480f037ab8a (the squash merge of #438) builds the same bytes: init code keccak 0xa1ad54d2769de0f80dc0695080955f2af293ac09e022d7fbddda2cb403b27a5e, runtime keccak 0xf316a0906279a6d5f4f3892ed4d5914bbfd6492c4561b61d061edc58dd950a0b.",
+    "gasUsed is the receipt value. Monad bills the transaction gas limit, so its gasUsed equals that limit."
+  ]
+}

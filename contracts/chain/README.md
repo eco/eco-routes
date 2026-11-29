@@ -218,13 +218,20 @@ entrypoint. Existing amount-only fixtures still produce identical route, reward,
 intent-hash and local-vault outputs when represented as Amount items. CREATE3 ignores
 bytecode, so V4 uses a new salt/version rather than modifying an older deployment.
 
-**Current source targets INTENT_CHAINER_V5 and is not deployed.** V5 retains V4's Order
-and chain ABI, permits prefunded child vaults, extracts the output calculation, and
-reports `InvalidPortal` for zero/codeless Portals. The rollout script now selects V5's
-new CREATE3 salt; it cannot overwrite or reuse the deployed V4 address. The V4 manifest
-below remains historical deployment evidence, not evidence that V5 is live. Using V5
-requires a separate chainer-only deployment on the execution chains and client address
-updates. No Portal or Vault redeployment is needed.
+**INTENT_CHAINER_V5** retains V4's Order and chain ABI, permits prefunded child vaults,
+extracts the output calculation, and reports `InvalidPortal` for zero/codeless Portals.
+It was deployed on 2026-10-21 from `0xF78F0f828ed32F6DD135AF03fba362a290b6F860` at:
+
+`0xF20505bCec0d02E1E107d5305f6282A97Aee9138`
+
+The address is identical on 14 chains: **1, 10, 56, 130, 137, 143, 146, 480, 999, 8453,
+9745, 42161, 42220, 57073**. Arc (5042) has V4 only. See the
+[deployment manifest](../../deployments/intent-chainer-v5.json) for receipts, source
+commits, compiler settings and the exact runtime-code hash. The deployed bytes were
+reproduced from commit `4d0c05e0` (the head of PR #438; `4ed1aa14` is the first commit
+that builds them), and `main` builds the same init code and runtime code with
+`forge build contracts/chain/IntentChainer.sol`. Using V5 requires client address
+updates; no Portal or Vault redeployment is needed.
 
 **INTENT_CHAINER_V4** was deployed and verified on 2026-09-09 (Arc: 2026-11-13) at:
 
@@ -256,6 +263,15 @@ overrides the selection, and `RPC_<chain id>` overrides an endpoint. The script 
 chain identity, CREATE3 availability, precompiles, existing runtime and consistent
 address prediction before broadcasting. It verifies runtime again afterward and
 skips an existing deployment only when its bytecode matches exactly.
+
+The script derives the CREATE3 salt from `SALT` and the version, `INTENT_CHAINER_V5`, so
+it cannot overwrite or reuse the V4 address. The root `SALT` of the V5 deployment was
+not recorded. To put V5 at the same address on another chain, set `CHAINER_CREATE3_SALT`
+to the manifest's `create3Salt` instead of `SALT`, with the same deployer key
+(`0xF78F...`); the value is then used as the CREATE3 salt as is. Run the dry run first and
+check that it predicts `0xF20505bC...` before adding `--broadcast`. Arc is the only chain
+in the default fleet without V5. Zero (33002) has an RPC template but is not in the
+default fleet; select it with `CHAIN_IDS=33002` until its CREATE3 deployer exists.
 
 HyperEVM uses `--gas-estimate-multiplier 105`: V4 was simulated below 2.9M gas,
 whereas Foundry's default 130% padding exceeds the observed 3M small-block limit.
