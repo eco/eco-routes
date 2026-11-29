@@ -1,0 +1,40 @@
+name: F78 signer preflight
+
+on:
+  push:
+    branches:
+      - ops/f78-signer-preflight-20261129
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f78-signer-preflight
+  cancel-in-progress: false
+
+jobs:
+  verify-signer:
+    if: ${{ github.repository == 'eco/eco-routes' && github.ref == 'refs/heads/ops/f78-signer-preflight-20261129' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the probe commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the repository Node version
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install locked dependencies without lifecycle scripts
+        run: corepack yarn install --frozen-lockfile --ignore-scripts --non-interactive
+
+      - name: Derive and verify the public signer address only
+        env:
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+        run: >-
+          corepack yarn ts-node --skip-project
+          --compiler-options '{"module":"CommonJS","moduleResolution":"node","target":"ES2022","strict":true,"strictNullChecks":true,"noImplicitAny":true,"noUncheckedIndexedAccess":true,"skipLibCheck":true}'
+          scripts/checkF78Signer.ts
