@@ -17,12 +17,17 @@
 #
 # Environment variables (required):
 #   PRIVATE_KEY        - Deployer private key
-#   SALT               - Root salt for CREATE3 (bytes32 hex)
+#   SALT               - Root salt for CREATE3 (bytes32 hex); not needed when
+#                        CHAINER_CREATE3_SALT is set
 #   ALCHEMY_API_KEY    - Fills the Alchemy RPC templates below
 #
 # Optional:
 #   CHAIN_IDS          - Space-separated override. Defaults to MAINNETS below.
 #   RPC_<chain id>     - Per-chain RPC override
+#   CHAINER_CREATE3_SALT - Final CREATE3 salt (bytes32 hex), used as is instead of
+#                        SALT plus the version above. For joining a deployment whose
+#                        root SALT was not recorded; the address still depends on
+#                        the deployer key.
 #
 # The default chain list was MEASURED: each entry was confirmed to carry a
 # Portal deployment. The chainer itself binds to NO Portal -- `order.portal`
@@ -66,7 +71,9 @@ fi
 unset _CALLER_CHAIN_IDS
 
 : "${PRIVATE_KEY:?PRIVATE_KEY is required}"
-: "${SALT:?SALT is required}"
+if [ -z "${CHAINER_CREATE3_SALT:-}" ]; then
+    : "${SALT:?SALT is required unless CHAINER_CREATE3_SALT is set}"
+fi
 : "${ALCHEMY_API_KEY:?ALCHEMY_API_KEY is required for the RPC templates}"
 
 
@@ -76,6 +83,8 @@ unset _CALLER_CHAIN_IDS
 # deployment on 2026-11-13.
 MAINNETS="1 10 56 130 137 143 146 480 999 5042 8453 9745 42161 42220 57073"
 TESTNETS="84532 11155111 11155420"
+# Zero (33002) is not listed: bring it up with CHAIN_IDS=33002 until its CREATE3
+# deployer exists (the preflight below requires it).
 
 CHAIN_IDS="${CHAIN_IDS:-$MAINNETS}"
 
@@ -105,6 +114,7 @@ rpc_url() {
         8333)       echo "https://mainnet-rpc.b3.fun/http" ;;
         8453)       echo "https://base-mainnet.g.alchemy.com/v2/$ALCHEMY_API_KEY" ;;
         9745)       echo "https://rpc.plasma.to" ;;
+        33002)      echo "https://zerointerop-mainnet.g.alchemy.com/v2/$ALCHEMY_API_KEY" ;;
         33139)      echo "https://rpc.apechain.com/http" ;;
         42161)      echo "https://arb-mainnet.g.alchemy.com/v2/$ALCHEMY_API_KEY" ;;
         42220)      echo "https://celo-mainnet.g.alchemy.com/v2/$ALCHEMY_API_KEY" ;;
@@ -177,7 +187,7 @@ for chain_id in $CHAIN_IDS; do
     rpc="$(rpc_url "$chain_id")"
 
     if ! predicted="$(
-        cd "$ROOT_DIR" && PRIVATE_KEY="$PRIVATE_KEY" SALT="$SALT" EXPECTED_CHAIN_ID="$chain_id" \
+        cd "$ROOT_DIR" && PRIVATE_KEY="$PRIVATE_KEY" SALT="${SALT:-}" EXPECTED_CHAIN_ID="$chain_id" \
             forge script scripts/DeployIntentChainer.s.sol \
             --sig "predictAddress()" --rpc-url "$rpc" 2>/dev/null |
             grep -oE "Predicted addr *: 0x[0-9a-fA-F]{40}" | grep -oE "0x[0-9a-fA-F]{40}" | head -1
@@ -222,7 +232,7 @@ for chain_id in $CHAIN_IDS; do
     echo
     echo "  [$chain_id] ..."
     (
-        cd "$ROOT_DIR" && PRIVATE_KEY="$PRIVATE_KEY" SALT="$SALT" EXPECTED_CHAIN_ID="$chain_id" \
+        cd "$ROOT_DIR" && PRIVATE_KEY="$PRIVATE_KEY" SALT="${SALT:-}" EXPECTED_CHAIN_ID="$chain_id" \
             forge script scripts/DeployIntentChainer.s.sol \
             --rpc-url "$rpc" --broadcast --slow \
             --gas-estimate-multiplier "$(gas_estimate_multiplier "$chain_id")"
@@ -233,7 +243,7 @@ for chain_id in $CHAIN_IDS; do
     verified=0
     for attempt in 1 2 3 4 5; do
         if (
-            cd "$ROOT_DIR" && PRIVATE_KEY="$PRIVATE_KEY" SALT="$SALT" EXPECTED_CHAIN_ID="$chain_id" \
+            cd "$ROOT_DIR" && PRIVATE_KEY="$PRIVATE_KEY" SALT="${SALT:-}" EXPECTED_CHAIN_ID="$chain_id" \
                 forge script scripts/DeployIntentChainer.s.sol \
                 --sig "verifyAddress()" --rpc-url "$rpc" >/dev/null 2>&1
         ); then
