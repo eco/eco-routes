@@ -23,7 +23,7 @@
   },
   "verifiedAt": "2026-11-29T23:26:28.000Z",
   "verification": [
-    "Deploy transaction on every chain: receipt status success, from the deployer, to the CREATE3 deployer, input 11,140 bytes with the keccak above. Each transaction hash was cross-checked against Blockscout (creation_transaction_hash) or the Etherscan-family creator link, and the receipt was re-read over RPC.",
+    "Deploy transaction on every chain: receipt status success, from the deployer, to the CREATE3 deployer, input 11,140 bytes with the keccak above, re-read over RPC. Each transaction hash equals the creator transaction that an explorer shows for the address: the Blockscout creation_transaction_hash on chains 1, 10, 130, 480, 8453, 42161, 42220 and 57073, and the Etherscan-family creator link on chains 1, 56, 130, 137, 143, 146, 480, 999, 8453, 9745 and 42220. The BNB Chain and Polygon hashes were first found by an on-chain search (the single deployer transaction in the first block with code) and were matched to the bscscan and polygonscan creator links afterwards.",
     "Full deployed runtime byte-for-byte match on all 14 chains: eth_getCode keccak equals runtimeCodeHash (11,001 bytes) at the deployment block and at latest, and the address has no code at the block before.",
     "Local rebuild with solc 0.8.27 (Foundry 1.10.1, forge build contracts/chain/IntentChainer.sol): init code keccak equals initCodeKeccak and runtime keccak equals runtimeCodeHash, from sourceCommit, from implementationCommit and from main (e2e397597a52e7ea77b89b522b5d7480f037ab8a and later).",
     "CREATE3 prediction on all 14 chains: C3.deployedAddress(0x, deployer, create3Salt) returns the address; the CREATE3 deployer code (3,164 bytes) has the same codehash as on Base.",
