@@ -30,6 +30,9 @@ import {IntentChainer} from "../contracts/chain/IntentChainer.sol";
  *      To predict the address without deploying:
  *      PRIVATE_KEY=0x... SALT=0x... forge script \
  *        scripts/DeployIntentChainer.s.sol --sig "predictAddress()" --rpc-url <RPC_URL>
+ *
+ *      To use a known final CREATE3 salt as is, set CHAINER_CREATE3_SALT=0x... instead of SALT. SALT and
+ *      CHAINER_VERSION are then not used. The address still depends on the deployer key.
  */
 contract DeployIntentChainer is Script {
     ICreate3Deployer internal constant CREATE3_DEPLOYER =
@@ -46,10 +49,9 @@ contract DeployIntentChainer is Script {
 
     function run() external {
         _preflight();
-        bytes32 rootSalt = vm.envBytes32("SALT");
         address deployer = vm.rememberKey(vm.envUint("PRIVATE_KEY"));
 
-        bytes32 salt = _contractSalt(rootSalt, CHAINER_VERSION);
+        bytes32 salt = _salt();
 
         // No constructor arguments: the Portal is named per order, not per deployment.
         bytes memory bytecode = type(IntentChainer).creationCode;
@@ -85,9 +87,8 @@ contract DeployIntentChainer is Script {
     /// @notice Predict the chainer address without deploying (dry-run).
     function predictAddress() external {
         _preflight();
-        bytes32 rootSalt = vm.envBytes32("SALT");
         address deployer = vm.rememberKey(vm.envUint("PRIVATE_KEY"));
-        bytes32 salt = _contractSalt(rootSalt, CHAINER_VERSION);
+        bytes32 salt = _salt();
 
         address predicted = CREATE3_DEPLOYER.deployedAddress(
             bytes(""),
@@ -106,7 +107,7 @@ contract DeployIntentChainer is Script {
     function verifyAddress() external {
         _preflight();
         address deployer = vm.rememberKey(vm.envUint("PRIVATE_KEY"));
-        bytes32 salt = _contractSalt(vm.envBytes32("SALT"), CHAINER_VERSION);
+        bytes32 salt = _salt();
         address predicted = CREATE3_DEPLOYER.deployedAddress(
             bytes(""),
             deployer,
@@ -154,6 +155,17 @@ contract DeployIntentChainer is Script {
             deployed.codehash == keccak256(type(IntentChainer).runtimeCode),
             "IntentChainer runtime mismatch"
         );
+    }
+
+    /// @notice The CREATE3 salt: CHAINER_CREATE3_SALT as is when set, else the root SALT with CHAINER_VERSION.
+    /// @dev The override lets a new chain join a deployment whose root SALT was not recorded. Set means
+    ///      non-empty, like the shell runner, so an explicit zero salt is honored and a malformed value
+    ///      reverts instead of falling back to SALT.
+    function _salt() internal view returns (bytes32) {
+        if (bytes(vm.envOr("CHAINER_CREATE3_SALT", string(""))).length != 0) {
+            return vm.envBytes32("CHAINER_CREATE3_SALT");
+        }
+        return _contractSalt(vm.envBytes32("SALT"), CHAINER_VERSION);
     }
 
     /// @notice Derive a per-contract salt from the root salt, matching the repo's CREATE3 convention.
