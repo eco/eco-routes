@@ -273,8 +273,7 @@ to the manifest's `create3Salt` instead of `SALT`, with the same deployer key
 check that it predicts `0xF20505bC...` before adding `--broadcast`. Arc is the only chain
 in the default fleet without V5. Zero (33002) has V5 as well, deployed on 2026-11-30
 after its EIP-2470 SingletonFactory and CREATE3 deployer had been created (see the
-manifest), but it carries no Portal and is not in the default fleet; select it with
-`CHAIN_IDS=33002`.
+manifest). It is not in the default fleet; select it with `CHAIN_IDS=33002`.
 
 HyperEVM uses `--gas-estimate-multiplier 105`: V4 was simulated below 2.9M gas,
 whereas Foundry's default 130% padding exceeds the observed 3M small-block limit.
