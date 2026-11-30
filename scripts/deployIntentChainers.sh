@@ -81,8 +81,9 @@ fi
 # explicitly excluded; CHAIN_IDS can opt them back in after they are ready.
 # Arc (5042), which carries the v2.12 Portal, joined the list after its V4
 # deployment on 2026-11-13.
-# Zero (33002) joined the list after its V5 deployment on 2026-11-30.
-MAINNETS="1 10 56 130 137 143 146 480 999 5042 8453 9745 33002 42161 42220 57073"
+# Zero (33002) has had V5 since 2026-11-30 but is not listed because it carries
+# no Portal; select it with CHAIN_IDS=33002.
+MAINNETS="1 10 56 130 137 143 146 480 999 5042 8453 9745 42161 42220 57073"
 TESTNETS="84532 11155111 11155420"
 
 CHAIN_IDS="${CHAIN_IDS:-$MAINNETS}"

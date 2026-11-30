@@ -259,12 +259,11 @@ destination requires no new EVM chainer or Portal deployment for this derivation
 Verify source-chain precompile compatibility before enabling Solana items elsewhere.
 
 Use the existing rollout script: `./scripts/deployIntentChainers.sh` is a dry run;
-add `--broadcast` to deploy. Its default is the 15-chain fleet above plus Zero
-(33002). `CHAIN_IDS` overrides the selection, and `RPC_<chain id>` overrides an
-endpoint. The script checks chain identity, CREATE3 availability, precompiles,
-existing runtime and consistent address prediction before broadcasting. It verifies
-runtime again afterward and skips an existing deployment only when its bytecode
-matches exactly.
+add `--broadcast` to deploy. Its default is the 15-chain V4 fleet above. `CHAIN_IDS`
+overrides the selection, and `RPC_<chain id>` overrides an endpoint. The script checks
+chain identity, CREATE3 availability, precompiles, existing runtime and consistent
+address prediction before broadcasting. It verifies runtime again afterward and
+skips an existing deployment only when its bytecode matches exactly.
 
 The script derives the CREATE3 salt from `SALT` and the version, `INTENT_CHAINER_V5`, so
 it cannot overwrite or reuse the V4 address. The root `SALT` of the V5 deployment was
@@ -272,9 +271,10 @@ not recorded. To put V5 at the same address on another chain, set `CHAINER_CREAT
 to the manifest's `create3Salt` instead of `SALT`, with the same deployer key
 (`0xF78F...`); the value is then used as the CREATE3 salt as is. Run the dry run first and
 check that it predicts `0xF20505bC...` before adding `--broadcast`. Arc is the only chain
-in the default fleet without V5. Zero (33002) joined the default fleet after its V5
-deployment on 2026-11-30, for which its EIP-2470 SingletonFactory and CREATE3 deployer
-had to be created first (see the manifest).
+in the default fleet without V5. Zero (33002) has V5 as well, deployed on 2026-11-30
+after its EIP-2470 SingletonFactory and CREATE3 deployer had been created (see the
+manifest), but it carries no Portal and is not in the default fleet; select it with
+`CHAIN_IDS=33002`.
 
 HyperEVM uses `--gas-estimate-multiplier 105`: V4 was simulated below 2.9M gas,
 whereas Foundry's default 130% padding exceeds the observed 3M small-block limit.
