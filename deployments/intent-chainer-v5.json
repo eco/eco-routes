@@ -21,14 +21,14 @@
     "cborMetadata": false,
     "bytecodeHash": "none"
   },
-  "verifiedAt": "2026-11-29T23:26:28.000Z",
+  "verifiedAt": "2026-11-30T02:42:00.000Z",
   "verification": [
-    "Deploy transaction on every chain: receipt status success, from the deployer, to the CREATE3 deployer, input 11,140 bytes with the keccak above, re-read over RPC. Each transaction hash equals the creator transaction that an explorer shows for the address: the Blockscout creation_transaction_hash on chains 1, 10, 130, 480, 8453, 42161, 42220 and 57073, and the Etherscan-family creator link on chains 1, 56, 130, 137, 143, 146, 480, 999, 8453, 9745 and 42220. The BNB Chain and Polygon hashes were first found by an on-chain search (the single deployer transaction in the first block with code) and were matched to the bscscan and polygonscan creator links afterwards.",
-    "Full deployed runtime byte-for-byte match on all 14 chains: eth_getCode keccak equals runtimeCodeHash (11,001 bytes) at the deployment block and at latest, and the address has no code at the block before.",
+    "Deploy transaction on every chain: receipt status success, from the deployer, to the CREATE3 deployer, input 11,140 bytes with the keccak above, read over RPC. On the 14 chains deployed on 2026-10-21, each transaction hash equals the creator transaction that an explorer shows for the address: the Blockscout creation_transaction_hash on chains 1, 10, 130, 480, 8453, 42161, 42220 and 57073, and the Etherscan-family creator link on chains 1, 56, 130, 137, 143, 146, 480, 999, 8453, 9745 and 42220. The BNB Chain and Polygon hashes were first found by an on-chain search (the single deployer transaction in the first block with code) and were matched to the bscscan and polygonscan creator links afterwards. Zero's explorer (explorer.evm.zero.layerzero.network) is neither Blockscout nor Etherscan and prints no creator-transaction link, so the Zero hash has no such cross-check. Its transaction page for the Zero hash shows success, block 29,008, sender 0xf78f0f..90b6f860 calling 0xc6bad1..95a66814, and the deployed contract 0xfe30fd..94c70b87 \"and 1 more\" through that factory; its address page for the V5 address shows \"Deployed By 0xf78f0f..90b6f860\" and \"Factory 0xfe30fd..94c70b87\" (addresses abbreviated as the explorer prints them).",
+    "Full deployed runtime byte-for-byte match on all 15 chains: the eth_getCode keccak at latest equals runtimeCodeHash (11,001 bytes). On the 14 chains deployed on 2026-10-21 it also equals runtimeCodeHash at the deployment block, and the address has no code at the block before. Zero's RPC serves no historical state (it answers that historical state is unavailable and snapshot support is not implemented), so Zero has no read at those blocks: eth_getCode at latest returned empty just before the deployment and the 11,001-byte runtime right after it, the explorer's Code tab for the V5 address shows \"Bytecode Size 11,001 bytes\" with the same hash, and the rollout script's verifyAddress passed.",
     "Local rebuild with solc 0.8.27 (Foundry 1.10.1, forge build contracts/chain/IntentChainer.sol): init code keccak equals initCodeKeccak and runtime keccak equals runtimeCodeHash, from sourceCommit, from implementationCommit and from main (e2e397597a52e7ea77b89b522b5d7480f037ab8a and later).",
-    "CREATE3 prediction on all 14 chains: C3.deployedAddress(0x, deployer, create3Salt) returns the address; the CREATE3 deployer code (3,164 bytes) has the same codehash as on Base.",
-    "WAD, MAX_ITEMS and MIN_DEADLINE_BUFFER read-only calls return 1e18, 8 and 300 on all 14 chains.",
-    "SHA-256 and MODEXP precompile probes via eth_call succeed on all 14 chains."
+    "CREATE3 prediction on all 15 chains: C3.deployedAddress(0x, deployer, create3Salt) returns the address; the CREATE3 deployer code (3,164 bytes) has the same codehash as on Base, on Zero too, where it was recreated.",
+    "WAD, MAX_ITEMS and MIN_DEADLINE_BUFFER read-only calls return 1e18, 8 and 300 on all 15 chains.",
+    "SHA-256 and MODEXP precompile probes via eth_call succeed on all 15 chains. The SHA-256 probe is sha256(\"abc\") everywhere; the MODEXP probe is 2^5 mod 17 = 15 on the 14 chains deployed on 2026-10-21 and 2^3 mod 5 = 3 on Zero."
   ],
   "chains": [
     {
@@ -131,6 +131,15 @@
       "status": "verified"
     },
     {
+      "chainId": 33002,
+      "name": "Zero",
+      "transactionHash": "0x3294d5bd3ba0e43c9734494cab802b1342c9b2307461eed0b8bdce6d011fb34a",
+      "blockNumber": 29008,
+      "blockHash": "0x24be826621220975554390c85403035c25a52abac8bd6dc784ab7617843fbda3",
+      "gasUsed": "2581450",
+      "status": "verified"
+    },
+    {
       "chainId": 42161,
       "name": "Arbitrum One",
       "transactionHash": "0xdbe1ac6305b3c18212e3717657537316056c200ef70636779961eb23bb56c497",
@@ -159,8 +168,9 @@
     }
   ],
   "deploymentNotes": [
-    "Deployed on 2026-10-21 between 17:59 and 18:05 UTC from 0xF78F0f828ed32F6DD135AF03fba362a290b6F860: one deploy(initCode, salt) call to the CREATE3 deployer per chain, with identical calldata on all 14 chains (deployCalldataKeccak). No constructor arguments.",
+    "Deployed on 14 chains on 2026-10-21 between 17:59 and 18:05 UTC, and on Zero (33002) on 2026-11-30 at 02:38:59 UTC, from 0xF78F0f828ed32F6DD135AF03fba362a290b6F860: one deploy(initCode, salt) call to the CREATE3 deployer per chain, with identical calldata on all 15 chains (deployCalldataKeccak). No constructor arguments.",
     "The root SALT behind create3Salt was not recorded, so the rollout script cannot re-derive this address from SALT. To deploy V5 on another chain at the same address, run the script from the same deployer key with CHAINER_CREATE3_SALT set to create3Salt; it is used as the CREATE3 salt as is, and the dry run must predict the address above before --broadcast is added.",
+    "Zero (33002) was added on 2026-11-30 with the rollout script (CHAIN_IDS=33002, CHAINER_CREATE3_SALT set to create3Salt, deployer key 0xF78F0f828ed32F6DD135AF03fba362a290b6F860). Zero had neither the EIP-2470 SingletonFactory nor the CREATE3 deployer, so two transactions came first. The presigned EIP-2470 transaction 0x803351deb6d745e91545a6a3e1c0ea3e9a6a02a1a4193b70edfcd2f40f71a01c (sender 0xBb6e024b9cFFACB947A71991E386681B1Cd1477D, block 28992) created the SingletonFactory (runtime 308 bytes, keccak 0xc4d5542b53a8b779595a20a8ddd60e58a6c49d3c3decc2df83ced1c69c8ca807). The deployer then recreated the CREATE3 deployer at 0xC6BAd1EbAF366288dA6FB5689119eDd695a66814 through that factory, with the calldata of Base transaction 0x5af1fdea30315bdac6a43ecd4c700a45e69a25b5319deb684b57d531865ee26e (3,812 bytes, keccak 0xcc20098fc2ee22381017ae66f4a9c887f0b198d679f1019a5fcccf2722de953b), in Zero transaction 0x975e8f8a996f8790b081d029f8104a33853f40b0872d142d9e8b9bdde853e26e (block 29000); its runtime is 3,164 bytes with keccak 0xf0ad66defbe082df243d4d274e626f557f97579c5c9e19f33d8093d6160808b7, the same codehash as on Base. LayerZero allowlists contract creation on Zero: the bootstrap transaction was rejected at admission (\"not an approved build\", \"sender isn't an approved deployer\") until LayerZero approved the deployer and the builds. The V5 deployment is the chains entry for 33002 (block 29008, 2026-11-30T02:38:59Z).",
     "Arc (5042) has INTENT_CHAINER_V4 only (see intent-chainer-v4.json); V5 is not deployed there.",
     "sourceCommit is the head of PR #438 (branch feat/intent-chainer, no longer on origin; reachable as refs/pull/438/head). Its source files are byte-identical to the IntentChainer source verified on Base Blockscout. implementationCommit is the first commit whose build gives these bytes. main since e2e397597a52e7ea77b89b522b5d7480f037ab8a (the squash merge of #438) builds the same bytes: init code keccak 0xa1ad54d2769de0f80dc0695080955f2af293ac09e022d7fbddda2cb403b27a5e, runtime keccak 0xf316a0906279a6d5f4f3892ed4d5914bbfd6492c4561b61d061edc58dd950a0b.",
     "gasUsed is the receipt value. Monad bills the transaction gas limit, so its gasUsed equals that limit."
