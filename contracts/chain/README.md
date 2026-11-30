@@ -220,13 +220,13 @@ bytecode, so V4 uses a new salt/version rather than modifying an older deploymen
 
 **INTENT_CHAINER_V5** retains V4's Order and chain ABI, permits prefunded child vaults,
 extracts the output calculation, and reports `InvalidPortal` for zero/codeless Portals.
-It was deployed on 2026-10-21 (Zero: 2026-11-30) from
+It was deployed on 2026-10-21 (Zero and Arc: 2026-11-30) from
 `0xF78F0f828ed32F6DD135AF03fba362a290b6F860` at:
 
 `0xF20505bCec0d02E1E107d5305f6282A97Aee9138`
 
-The address is identical on 15 chains: **1, 10, 56, 130, 137, 143, 146, 480, 999, 8453,
-9745, 33002, 42161, 42220, 57073**. Arc (5042) has V4 only. See the
+The address is identical on 16 chains: **1, 10, 56, 130, 137, 143, 146, 480, 999, 5042,
+8453, 9745, 33002, 42161, 42220, 57073**. See the
 [deployment manifest](../../deployments/intent-chainer-v5.json) for receipts, source
 commits, compiler settings and the exact runtime-code hash. The deployed bytes were
 reproduced from commit `4d0c05e0` (the head of PR #438; `4ed1aa14` is the first commit
@@ -270,10 +270,10 @@ it cannot overwrite or reuse the V4 address. The root `SALT` of the V5 deploymen
 not recorded. To put V5 at the same address on another chain, set `CHAINER_CREATE3_SALT`
 to the manifest's `create3Salt` instead of `SALT`, with the same deployer key
 (`0xF78F...`); the value is then used as the CREATE3 salt as is. Run the dry run first and
-check that it predicts `0xF20505bC...` before adding `--broadcast`. Arc is the only chain
-in the default fleet without V5. Zero (33002) has V5 as well, deployed on 2026-11-30
-after its EIP-2470 SingletonFactory and CREATE3 deployer had been created (see the
-manifest). It is not in the default fleet; select it with `CHAIN_IDS=33002`.
+check that it predicts `0xF20505bC...` before adding `--broadcast`. Every chain in the
+default fleet now has V5 (Arc since 2026-11-30). Zero (33002) has V5 as well, deployed
+on 2026-11-30 after its EIP-2470 SingletonFactory and CREATE3 deployer had been created
+(see the manifest). It is not in the default fleet; select it with `CHAIN_IDS=33002`.
 
 HyperEVM uses `--gas-estimate-multiplier 105`: V4 was simulated below 2.9M gas,
 whereas Foundry's default 130% padding exceeds the observed 3M small-block limit.
