@@ -25,8 +25,8 @@ contract PortalTron is IntentSource, Inbox, ISemver {
 
     /**
      * @notice Returns the semantic version of this contract
-     * @dev Each deployable contract carries its own version, so a release
-     *      changes the bytecode of only the contracts it bumps
+     * @dev Defined here rather than in a shared base, so changing this
+     *      contract's version leaves every other contract's bytecode unchanged
      * @return Version string in semantic format
      */
     function version() external pure returns (string memory) {
