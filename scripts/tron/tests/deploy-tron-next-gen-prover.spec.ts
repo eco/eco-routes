@@ -1,8 +1,8 @@
 /**
  * Drives the real deploy-tron-next-gen-prover.ts CLI (argv + env, `main()` runs on import)
- * against a mocked TronWeb and a stub AggregatorProver artifact, so it needs neither a
- * network nor `forge build`. Covers the dry run, the occupied-address rerun and the
- * --execute energy gate.
+ * against a mocked TronWeb and stub prover artifacts, so it needs neither a network nor
+ * `forge build`. Covers the dry run, the hyper/polymer preflights, the occupied-address
+ * rerun and the --execute energy gate.
  */
 import { ethers } from 'ethers'
 import { TronWeb } from 'tronweb'
@@ -18,26 +18,29 @@ import {
 
 jest.mock('tronweb', () => ({ TronWeb: jest.fn() }))
 
-// A stub artifact: the CLI only needs the constructor ABI and some creation bytecode.
+// Stub artifacts: the CLI only needs each constructor ABI and some creation bytecode.
 jest.mock('fs', () => {
   const actual = jest.requireActual('fs')
-  const isArtifact = (p: unknown) =>
-    String(p).endsWith('AggregatorProver.sol/AggregatorProver.json')
-  const artifact = JSON.stringify({
-    abi: [
-      {
-        type: 'constructor',
-        inputs: [{ name: 'members', type: 'bytes32[]' }],
-        stateMutability: 'nonpayable',
-      },
-    ],
-    bytecode: { object: '0x6080604052' },
-  })
+  const t = jest.requireActual('../next-gen-tron-provers')
+  const types: Record<string, string[]> = {
+    AggregatorProver: t.AGGREGATOR_PROVER_CONSTRUCTOR_TYPES,
+    HyperProver: t.HYPER_PROVER_CONSTRUCTOR_TYPES,
+    PolymerProver: t.POLYMER_PROVER_CONSTRUCTOR_TYPES,
+  }
+  const stub = (p: unknown) => {
+    const name = /(\w+)\.sol\/\1\.json$/.exec(String(p))?.[1]
+    return name && types[name]
+      ? JSON.stringify({
+          abi: [`constructor(${types[name].join(', ')})`],
+          bytecode: { object: '0x6080604052' },
+        })
+      : undefined
+  }
   return {
     ...actual,
-    existsSync: (p: unknown) => isArtifact(p) || actual.existsSync(p),
+    existsSync: (p: unknown) => stub(p) !== undefined || actual.existsSync(p),
     readFileSync: (p: unknown, ...rest: unknown[]) =>
-      isArtifact(p) ? artifact : actual.readFileSync(p, ...rest),
+      stub(p) ?? actual.readFileSync(p, ...rest),
   }
 })
 
@@ -77,7 +80,9 @@ const ok = (hex: string) => ({
 })
 
 /** A Tron node where the factory and both members hold code, plus `extraCode`. */
-function fakeTronWeb(opts: { extraCode?: string[]; energy?: number } = {}) {
+function fakeTronWeb(
+  opts: { extraCode?: string[]; energy?: number; localDomain?: number } = {},
+) {
   const withCode = new Set(
     [FACTORY, HYPER, LAYERZERO, ...(opts.extraCode ?? [])].map(toTronBase58),
   )
@@ -125,6 +130,10 @@ function fakeTronWeb(opts: { extraCode?: string[]; energy?: number } = {}) {
           switch (signature) {
             case 'PORTAL()':
               return ok(coder.encode(['address'], [NEXT_GEN.portalTron]))
+            case 'localDomain()':
+              return ok(
+                coder.encode(['uint32'], [opts.localDomain ?? 728126428]),
+              )
             case 'getProofType()':
               return ok(coder.encode(['string'], [proofType[target]]))
             case 'getMembers()':
@@ -243,6 +252,53 @@ describe('deploy-tron-next-gen-prover.ts dry run', () => {
     )
     expect(await run(tw, CLI_ARGS)).toMatch(/Simulation deploys at/)
     expectNothingSigned(tw)
+  })
+})
+
+describe('deploy-tron-next-gen-prover.ts hyper and polymer preflight', () => {
+  const hyper = ['--contract', 'hyper', '--salt', SALT]
+  const polymer = ['--contract', 'polymer', '--salt', SALT]
+  const { portalTron, tronMailbox, tronCrossL2ProverV2 } = NEXT_GEN
+
+  it('hyper: dry-runs when the Mailbox localDomain() is Tron', async () => {
+    const tw = fakeTronWeb({ extraCode: [portalTron, tronMailbox] })
+    expect(await run(tw, hyper)).toBeUndefined()
+    expect(output()).toContain('Mailbox localDomain() = 728126428')
+    expect(output()).toContain('[dry run] nothing signed or sent')
+    expectNothingSigned(tw)
+  })
+
+  it('hyper: refuses a Mailbox whose localDomain() is not Tron', async () => {
+    const tw = fakeTronWeb({
+      extraCode: [portalTron, tronMailbox],
+      localDomain: 1,
+    })
+    expect(await run(tw, hyper)).toMatch(
+      /Mailbox localDomain\(\) is 1, expected 728126428/,
+    )
+    expect(simulated(tw)).toBe(false)
+    expectNothingSigned(tw)
+  })
+
+  it('hyper: refuses a codeless Mailbox', async () => {
+    const tw = fakeTronWeb({ extraCode: [portalTron] })
+    expect(await run(tw, hyper)).toMatch(/Mailbox .* has no code on Tron/)
+    expect(simulated(tw)).toBe(false)
+  })
+
+  it('polymer: dry-runs when PortalTron and CrossL2ProverV2 hold code', async () => {
+    const tw = fakeTronWeb({ extraCode: [portalTron, tronCrossL2ProverV2] })
+    expect(await run(tw, polymer)).toBeUndefined()
+    expect(output()).toContain('[dry run] nothing signed or sent')
+    expectNothingSigned(tw)
+  })
+
+  it('polymer: refuses a codeless CrossL2ProverV2', async () => {
+    const tw = fakeTronWeb({ extraCode: [portalTron] })
+    expect(await run(tw, polymer)).toMatch(
+      /CrossL2ProverV2 .* has no code on Tron/,
+    )
+    expect(simulated(tw)).toBe(false)
   })
 })
 
