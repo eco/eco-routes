@@ -4,7 +4,6 @@ pragma solidity ^0.8.26;
 import {IMessageRecipient} from "@hyperlane-xyz/core/contracts/interfaces/IMessageRecipient.sol";
 import {TypeCasts} from "@hyperlane-xyz/core/contracts/libs/TypeCasts.sol";
 import {MessageBridgeProver} from "./MessageBridgeProver.sol";
-import {Semver} from "../libs/Semver.sol";
 import {IMailbox, IPostDispatchHook} from "@hyperlane-xyz/core/contracts/interfaces/IMailbox.sol";
 
 /**
@@ -12,7 +11,7 @@ import {IMailbox, IPostDispatchHook} from "@hyperlane-xyz/core/contracts/interfa
  * @notice Prover implementation using Hyperlane's cross-chain messaging system
  * @dev Processes proof messages from Hyperlane mailbox and records proven intents
  */
-contract HyperProver is IMessageRecipient, MessageBridgeProver, Semver {
+contract HyperProver is IMessageRecipient, MessageBridgeProver {
     using TypeCasts for bytes32;
 
     /**
@@ -246,5 +245,15 @@ contract HyperProver is IMessageRecipient, MessageBridgeProver, Semver {
         params.hook = (unpacked.hookAddr == address(0))
             ? IMailbox(MAILBOX).defaultHook()
             : IPostDispatchHook(unpacked.hookAddr);
+    }
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Each deployable contract carries its own version, so a release
+     *      changes the bytecode of only the contracts it bumps
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
     }
 }

@@ -10,7 +10,7 @@ import {
 const VERSIONED_CONTRACT = `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-abstract contract Semver {
+contract Portal {
     /**
      * @notice Returns the semantic version of the contract
      */
@@ -35,9 +35,9 @@ describe('update-versions', () => {
 
   beforeEach(() => {
     rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'update-versions-'))
-    fs.mkdirSync(path.join(rootDir, 'contracts', 'libs'), { recursive: true })
+    fs.mkdirSync(path.join(rootDir, 'contracts'), { recursive: true })
     fs.writeFileSync(
-      path.join(rootDir, 'contracts', 'libs', 'Semver.sol'),
+      path.join(rootDir, 'contracts', 'Portal.sol'),
       VERSIONED_CONTRACT,
     )
     fs.writeFileSync(
@@ -59,7 +59,7 @@ describe('update-versions', () => {
 
     expect(updated).toHaveLength(1)
     const content = fs.readFileSync(
-      path.join(rootDir, 'contracts', 'libs', 'Semver.sol'),
+      path.join(rootDir, 'contracts', 'Portal.sol'),
       'utf8',
     )
     expect(content).toContain('return "3.2.7";')
@@ -69,7 +69,7 @@ describe('update-versions', () => {
   it('produces compilable-shaped output (single well-formed function)', () => {
     updateSolidityVersions(rootDir, '3.2.7')
     const content = fs.readFileSync(
-      path.join(rootDir, 'contracts', 'libs', 'Semver.sol'),
+      path.join(rootDir, 'contracts', 'Portal.sol'),
       'utf8',
     )
     expect(content).toContain(
@@ -98,7 +98,7 @@ describe('update-versions', () => {
 
     expect(bumped).toHaveLength(1)
     const content = fs.readFileSync(
-      path.join(rootDir, 'contracts', 'libs', 'Semver.sol'),
+      path.join(rootDir, 'contracts', 'Portal.sol'),
       'utf8',
     )
     expect(content).toContain(
@@ -108,22 +108,22 @@ describe('update-versions', () => {
   })
 
   it('returns an empty list when nothing matches the rewrite pattern', () => {
-    fs.rmSync(path.join(rootDir, 'contracts', 'libs', 'Semver.sol'))
+    fs.rmSync(path.join(rootDir, 'contracts', 'Portal.sol'))
     const updated = updateSolidityVersions(rootDir, '3.2.7')
     expect(updated).toHaveLength(0)
   })
 
-  it('accepts an update list containing the canonical Semver.sol', () => {
+  it('accepts an update list containing the canonical Portal.sol', () => {
     const updated = updateSolidityVersions(rootDir, '3.2.7')
     expect(() => assertCanonicalFileUpdated(updated)).not.toThrow()
   })
 
-  it('rejects an update list missing the canonical Semver.sol', () => {
+  it('rejects an update list missing the canonical Portal.sol', () => {
     // Only a test helper matched the rewrite pattern; the deployed
     // contract's version() drifted out of shape and would go stale
     const updated = [path.join(rootDir, 'contracts', 'test', 'TestProver.sol')]
     expect(() => assertCanonicalFileUpdated(updated)).toThrow(
-      /Semver\.sol was not rewritten/,
+      /Portal\.sol was not rewritten/,
     )
   })
 

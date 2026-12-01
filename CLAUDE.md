@@ -58,8 +58,10 @@ Portal (Main Contract)
 │   └── OriginSettler (ERC-7683 entry point)
 ├── Inbox (Destination chain operations)
 │   └── DestinationSettler (ERC-7683 fulfillment)
-└── Semver (Version tracking)
+└── ISemver (version(), defined in Portal itself)
 ```
+
+Every deployable contract (`Portal`, `PortalTron` and each prover) defines its own `version()`; there is no shared `Semver` base. Keep it that way: a `version()` in a shared base changes the bytecode of every contract that inherits it. `scripts/release/tests/contract-versions.spec.ts` enforces this.
 
 **Portal** serves as a unified entry point combining source chain (intent creation/funding) and destination chain (fulfillment) functionality in a single contract.
 
@@ -150,7 +152,7 @@ The system supports multiple bridge protocols through specialized prover contrac
   no-op `withdraw` as a bug by itself — check whether an earlier member's
   proof was just challenged out.
 
-Provers share a common base: `BaseProver` (implements `IProver`, `ERC165`) is the root, and the message-bridge provers extend `MessageBridgeProver` (which itself extends `BaseProver`). All of those follow the standardized `(intentHash, claimant)` message format, using `bytes32` addresses for cross-VM compatibility. **`AggregatorProver` is the exception**: it is `IProver, ERC165, Whitelist, Semver` directly, does not extend `BaseProver` or `MessageBridgeProver`, and handles no message format at all — it dispatches no messages and has no `handle`/`lzReceive`/fallback. Do not assume `BaseProver` semantics for it: its `challengeIntentProof` is a blanket forwarder to every member (see its own NatSpec), not a delete-and-emit like `BaseProver`'s.
+Provers share a common base: `BaseProver` (implements `IProver`, `ERC165`) is the root, and the message-bridge provers extend `MessageBridgeProver` (which itself extends `BaseProver`). All of those follow the standardized `(intentHash, claimant)` message format, using `bytes32` addresses for cross-VM compatibility. **`AggregatorProver` is the exception**: it is `IProver, ERC165, Whitelist` directly, does not extend `BaseProver` or `MessageBridgeProver`, and handles no message format at all — it dispatches no messages and has no `handle`/`lzReceive`/fallback. Do not assume `BaseProver` semantics for it: its `challengeIntentProof` is a blanket forwarder to every member (see its own NatSpec), not a delete-and-emit like `BaseProver`'s.
 
 ### Key Components
 

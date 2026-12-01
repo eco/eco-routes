@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import {Semver} from "./libs/Semver.sol";
+import {ISemver} from "./interfaces/ISemver.sol";
 import {IntentSource} from "./IntentSource.sol";
 import {Inbox} from "./Inbox.sol";
 import {VaultTron} from "./vault/VaultTron.sol";
@@ -13,7 +13,7 @@ import {VaultTron} from "./vault/VaultTron.sol";
  * @dev Uses VaultTron clones (via the 0x41 CREATE2 prefix) to support non-standard ERC20
  *      tokens such as Tron USDT.
  */
-contract PortalTron is IntentSource, Inbox, Semver {
+contract PortalTron is IntentSource, Inbox, ISemver {
     /**
      * @notice Initializes the PortalTron contract
      * @param nativeErc20 ERC20 token address aliased to this deployment's native asset, or
@@ -22,4 +22,14 @@ contract PortalTron is IntentSource, Inbox, Semver {
     constructor(
         address nativeErc20
     ) IntentSource(address(new VaultTron()), bytes1(0x41), nativeErc20) {}
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Each deployable contract carries its own version, so a release
+     *      changes the bytecode of only the contracts it bumps
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
+    }
 }

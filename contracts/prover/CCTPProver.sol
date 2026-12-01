@@ -4,7 +4,6 @@ pragma solidity ^0.8.26;
 import {MessageBridgeProver} from "./MessageBridgeProver.sol";
 import {IMessageTransmitterV2} from "../interfaces/cctp/IMessageTransmitterV2.sol";
 import {IMessageHandlerV2} from "../interfaces/cctp/IMessageHandlerV2.sol";
-import {Semver} from "../libs/Semver.sol";
 
 /**
  * @title CCTPProver
@@ -27,7 +26,7 @@ import {Semver} from "../libs/Semver.sol";
  *      strict base _resolveChainId has no fallback. That makes this prover a
  *      valid AggregatorProver member in the same class as LayerZeroProver.
  */
-contract CCTPProver is MessageBridgeProver, IMessageHandlerV2, Semver {
+contract CCTPProver is MessageBridgeProver, IMessageHandlerV2 {
     /**
      * @notice Optional per-destination-domain cap on pairs per message
      * @param domain CCTP destination domain
@@ -244,5 +243,15 @@ contract CCTPProver is MessageBridgeProver, IMessageHandlerV2, Semver {
     ) external override only(TRANSMITTER) returns (bool) {
         _handleCrossChainMessage(sourceDomain, sender, messageBody);
         return true;
+    }
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Each deployable contract carries its own version, so a release
+     *      changes the bytecode of only the contracts it bumps
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
     }
 }

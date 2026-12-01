@@ -52,9 +52,11 @@ it.
 - **Baseline guard** — `release-pr.yaml` refuses to compute a version unless a
   stable tag `>= v2.8.17` is reachable from `main`. This prevents computing the
   next version from the legacy v1.x tag line.
-- **Bytecode impact** — the version string is compiled into the contracts, so
-  every release changes contract bytecode and therefore the CREATE2
-  deterministic deployment addresses of subsequent deployments.
+- **Bytecode impact** — each deployable contract defines its own `version()`
+  (there is no shared base), and a release rewrites all of them, so every
+  release changes contract bytecode and therefore the CREATE2 deterministic
+  deployment addresses of subsequent deployments. On `main` the literal is the
+  placeholder `0.0.0` until a release PR rewrites it.
 - **New root `SALT` for every release with a new Portal** — the Portal is
   CREATE2, so its address follows its bytecode and moves with every release,
   but each prover's CREATE3 address depends only on the deployer and `SALT`.

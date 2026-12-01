@@ -2,7 +2,6 @@
 pragma solidity ^0.8.20;
 
 import {MessageBridgeProver} from "./MessageBridgeProver.sol";
-import {Semver} from "../libs/Semver.sol";
 import {AddressConverter} from "../libs/AddressConverter.sol";
 import {
     IRouterClient
@@ -19,7 +18,7 @@ import {
  * @notice Prover implementation using Chainlink CCIP (Cross-Chain Interoperability Protocol)
  * @dev Extends MessageBridgeProver to send and receive intent proofs across chains via CCIP
  */
-contract CCIPProver is MessageBridgeProver, IAny2EVMMessageReceiver, Semver {
+contract CCIPProver is MessageBridgeProver, IAny2EVMMessageReceiver {
     using AddressConverter for bytes32;
     using AddressConverter for address;
 
@@ -212,5 +211,15 @@ contract CCIPProver is MessageBridgeProver, IAny2EVMMessageReceiver, Semver {
      */
     function getProofType() external pure override returns (string memory) {
         return PROOF_TYPE;
+    }
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Each deployable contract carries its own version, so a release
+     *      changes the bytecode of only the contracts it bumps
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
     }
 }

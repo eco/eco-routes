@@ -18,8 +18,8 @@ const VERSION_FUNCTION_REGEX =
 
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/
 
-/** The deployed contract whose version() must always be rewritten */
-const CANONICAL_VERSION_FILE = path.join('contracts', 'libs', 'Semver.sol')
+/** A deployed contract whose version() must always be rewritten */
+const CANONICAL_VERSION_FILE = path.join('contracts', 'Portal.sol')
 
 export function updateSolidityVersions(
   rootDir: string,
@@ -54,7 +54,7 @@ export function updateSolidityVersions(
 }
 
 /**
- * Throws unless the canonical deployed contract (contracts/libs/Semver.sol)
+ * Throws unless the canonical deployed contract (contracts/Portal.sol)
  * is among the rewritten files. The test provers also match the rewrite
  * pattern, so a bare zero-check would pass while the deployed version
  * silently went stale.
