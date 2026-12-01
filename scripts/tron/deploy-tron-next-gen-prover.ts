@@ -501,7 +501,7 @@ function printAddresses(name: string, hex20: string): void {
   console.log(`  hex:    ${hex20}`)
   if (name === 'HyperProver') {
     console.log(
-      '  → eco-routes-deployer config/hyperprover.json tron.prover, and the Tron aggregator --hyper',
+      '  → eco-routes-deployer config/hyperprover.json tron.prover, and the Tron aggregator --hyper (alongside --layerzero <Tron LayerZeroProver>)',
     )
   } else if (name === 'PolymerProver') {
     console.log(
