@@ -230,6 +230,17 @@ describe('rent-energy-mainnet.ts --execute', () => {
     expect(tw.trx.sendRawTransaction).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['31.5', 'abc'])(
+    'refuses a MAX_PREPAY_TRX of %p that is not whole TRX',
+    async (cap) => {
+      const tw = fakeTronWeb()
+      expect(
+        await run(tw, ['--execute'], { ...key(), MAX_PREPAY_TRX: cap }),
+      ).toMatch(/MAX_PREPAY_TRX must be a whole number of TRX/)
+      expectNothingSigned(tw)
+    },
+  )
+
   it('refuses when the balance is below prepay + 50 TRX', async () => {
     const tw = fakeTronWeb()
     tw.trx.getBalance.mockResolvedValue(MIN_BALANCE_SUN - 1)

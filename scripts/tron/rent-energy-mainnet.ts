@@ -223,8 +223,10 @@ async function main() {
   const q = await quote(tw)
   if (mode === 'quote') return
 
-  const maxPrepay =
-    BigInt(Number(process.env.MAX_PREPAY_TRX || 800)) * 1_000_000n
+  const raw = process.env.MAX_PREPAY_TRX || '800'
+  if (!/^\d+$/.test(raw))
+    throw new Error('MAX_PREPAY_TRX must be a whole number of TRX')
+  const maxPrepay = BigInt(raw) * 1_000_000n
   if (q.prepay > maxPrepay)
     throw new Error(
       `prepay ${Number(q.prepay) / 1e6} TRX exceeds MAX_PREPAY_TRX — raise the cap explicitly or lower TARGET_ENERGY`,
