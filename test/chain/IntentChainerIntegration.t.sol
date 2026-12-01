@@ -755,6 +755,8 @@ contract IntentChainerIntegrationTest is BaseTest {
         bytes32 saltOne,
         IntentChainer.Order memory order
     ) internal view returns (Route memory) {
+        // Encoded before the other locals exist: keeps the nested Order encoder's stack bounded under via-IR
+        bytes memory chainData = abi.encodeCall(IntentChainer.chain, (order));
         TokenAmount[] memory tokens = new TokenAmount[](1);
         tokens[0] = TokenAmount({token: address(tokenA), amount: SWAP_IN});
 
@@ -778,7 +780,7 @@ contract IntentChainerIntegrationTest is BaseTest {
         });
         routeCalls[2] = Call({
             target: address(chainer),
-            data: abi.encodeCall(IntentChainer.chain, (order)),
+            data: chainData,
             value: 0
         });
 
