@@ -49,6 +49,10 @@ contract IntentChainerTest is BaseTest {
 
     // ============ Integration: driven through a real fulfillment ============
 
+    function test_version_isSemver() public view {
+        _assertValidSemver(chainer.version());
+    }
+
     /**
      * @notice The whole chain: a solver fulfils intent1, whose calls swap into the chainer and then invoke
      *         it; the chainer publishes intent2 and pushes the swap output into intent2's vault.

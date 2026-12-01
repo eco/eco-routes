@@ -26,6 +26,7 @@ const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/
 export const VERSIONED_CONTRACTS = [
   'contracts/Portal.sol',
   'contracts/PortalTron.sol',
+  'contracts/chain/IntentChainer.sol',
   'contracts/prover/AggregatorProver.sol',
   'contracts/prover/CCIPProver.sol',
   'contracts/prover/CCTPProver.sol',
