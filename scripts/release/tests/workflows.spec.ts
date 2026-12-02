@@ -87,12 +87,12 @@ describe('release workflow', () => {
     ])
     expect(deployerJob).not.toMatch(/yarn|npx|node |git /)
     expect(releaseJob).toContain('\n    needs: deployer\n')
-    expect(releaseJob).not.toMatch(/DEPLOYER_PRIVATE_KEY|environment:/)
+    expect(releaseJob).not.toMatch(/PRIVATE_KEY|environment:/)
     expect(release['Build the release']).toContain(
       'DEPLOYER: ${{ needs.deployer.outputs.address }}',
     )
     expect(text.match(/secrets\.\w+/g)).toEqual([
-      'secrets.DEPLOYER_PRIVATE_KEY',
+      'secrets.PRIVATE_KEY',
       'secrets.GITHUB_TOKEN',
       'secrets.GITHUB_TOKEN',
       'secrets.GITHUB_TOKEN',

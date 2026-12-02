@@ -31,10 +31,10 @@ jobs:
   # Every address a release fixes follows from the address of the account that deploys. It
   # is derived from the key the deploy workflow signs with, so the two cannot differ.
   #
-  # This is the only job that can read the key. It checks out nothing and installs no
-  # dependency, so no code of this repository or of its packages runs beside the key. Its
-  # environment is also the gate of the whole run: a reviewer approves here, and only
-  # main and releases/** may enter.
+  # The key is the repository secret PRIVATE_KEY. This is the only job that uses it. It
+  # checks out nothing and installs no dependency, so no code of this repository or of
+  # its packages runs beside the key. Its environment is the gate of the whole run: a
+  # reviewer approves here, and only main and releases/** may enter.
   deployer:
     runs-on: ubuntu-latest
     environment: release
@@ -51,7 +51,7 @@ jobs:
       - name: Derive the deployer address
         id: derive
         env:
-          DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
         run: |
           address=$(cast wallet address --private-key "$DEPLOYER_PRIVATE_KEY")
           echo "address=${address}" >> "$GITHUB_OUTPUT"
