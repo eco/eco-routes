@@ -121,21 +121,21 @@ gh workflow run release.yml --repo eco/eco-routes --ref "$WORKFLOW_REF" \
   -f dry_run=false -f commit="$REVIEWED_SHA" -f digest="$REVIEWED_DIGEST"
 ```
 
-The build checks the remote branch before computing a version and checks patch ownership before building. After approval, the publish job verifies the digest and rechecks the branch and patch owner before pushing any tag. Do a new dry run if the candidate or owning branch changes. A retry with matching source and stamped deploy tags can finish the original release.
+The build checks the remote branch before computing a version and checks patch ownership before building. After approval, the publish job verifies the digest and rechecks the branch and patch owner before pushing tags. Do a new dry run if the candidate or owning branch changes. A retry with matching source and stamped deploy tags can finish the original release.
 
 A real run does these steps in order:
 
-| Step       | What happens                                                                                                                |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Preflight  | Checks the remote SHA before versioning, then checks the compiler and prior release                                         |
-| Version    | Locked semantic-release computes the next version and release notes without remote write access                             |
-| Build      | `yarn release:build` uses public `DEPLOYER_ADDRESS` to fix addresses, stamp contracts and write `dist/`                     |
-| Approval   | A reviewer approves the `release` publish job; it checks the digest and the remote SHA                                      |
-| Deploy tag | Pushes `deploy/v<version>`                                                                                                  |
-| Attest     | Each asset gets a GitHub build attestation                                                                                  |
-| Draft      | The publish job verifies or creates `v<version>` and uploads any missing draft assets                                       |
-| Publish    | Compares every uploaded asset with `dist/`. Publishes the draft or leaves a matching published release unchanged            |
-| Branch     | When `main` advances a line, creates the superseded pipeline line's branch at its previous published version tag if missing |
+| Step       | What happens                                                                                                               |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Preflight  | Checks the remote SHA before versioning, then checks the compiler and prior release                                        |
+| Version    | Locked semantic-release computes the next version and release notes without remote write access                            |
+| Build      | `yarn release:build` uses public `DEPLOYER_ADDRESS` to fix addresses, stamp contracts and write `dist/`                    |
+| Approval   | A reviewer approves the `release` publish job; it checks the digest and the remote SHA                                     |
+| Deploy tag | Pushes `deploy/v<version>`                                                                                                 |
+| Attest     | Each asset gets a GitHub build attestation                                                                                 |
+| Draft      | The publish job verifies or creates `v<version>` and uploads any missing draft assets                                      |
+| Publish    | Compares every uploaded asset with `dist/`. Publishes the draft or leaves a matching published release unchanged           |
+| Branch     | When `main` advances a line, creates the superseded pipeline line's missing branch at its highest published stable version |
 
 Record the run URL and its commit. Do not publish by hand beside a running workflow. Workflow success alone is not proof of the release. Do the checks below.
 
@@ -219,7 +219,7 @@ existing version.
 
 For orphaned tags, expired artifacts, or `starter` draft assets, follow [When a run fails](../../RELEASE.md#when-a-run-fails).
 
-A maintenance release requires branch protection, environment access, and a previous pipeline release on its line. Operators can cut the branch at the latest published tag before `main` advances. Merge reviewed fixes only and forward-port them to `main`. If automatic branch creation stops on an unpublished previous tag, cut from the last published pipeline tag and retry.
+A maintenance release requires branch protection, environment access, and a previous pipeline release on its line. Operators can cut the branch at the latest published stable tag before `main` advances, but never while a release run is active: Git cannot atomically check branch absence and push a separate tag. Merge reviewed fixes only and forward-port them to `main`. If automatic branch creation fails because there is no published stable release with matching pipeline deploy state, investigate before retrying.
 
 Get explicit authorization before retrying publication or changing any release, tag or branch by hand.
 

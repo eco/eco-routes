@@ -35,7 +35,7 @@ next version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major).
 | Attest     | Each asset gets a GitHub build attestation                                                                                           | Skipped                 |
 | Draft      | The publish job tags `v<version>` and creates a draft GitHub release with the verified assets                                        | Skipped                 |
 | Publish    | The draft's assets are compared byte for byte with `dist/`, then the release is published                                            | Skipped                 |
-| Branch     | On a new `main` line, creates the previous pipeline line's maintenance branch at its published version tag if missing                | Skipped                 |
+| Branch     | On a new `main` line, creates the superseded pipeline line's missing branch at its latest published stable version                   | Skipped                 |
 
 `main` is never changed. The stamped source reaches git only through the
 `deploy/v<version>` tag, whose parent is the released commit.
@@ -203,13 +203,15 @@ even if `main` has not published a newer line yet.
   A release needs a reachable version tag on the branch's line and its
   `deploy/v<version>` address baseline. Feature and breaking bumps are rejected.
 - When `main` publishes a newer line, the workflow creates the superseded
-  line's branch at the previous published `v<version>` tag if the branch is
-  missing. An existing branch is never updated. A patch, a maintenance
-  release, and the first pipeline release create no maintenance branch.
-  Allow branch creation without granting Actions a ruleset bypass.
-- If the previous pipeline tag points to a draft or an unpublished release,
-  automatic branch creation stops. Cut the branch from the last published
-  pipeline tag on that line, then retry the failed job.
+  line's branch at its highest published stable `v<version>` tag, even if that
+  tag is not reachable from `main`. An existing branch is never updated.
+  A patch, a maintenance release, and the first pipeline release create no
+  maintenance branch. Allow branch creation without granting Actions a ruleset bypass.
+- If the line has no published stable release, or its latest published stable
+  tag lacks matching pipeline deploy state, automatic branch creation fails.
+  Investigate the prior release before retrying the failed job.
+  Do not manually cut a branch while a release run is active: Git cannot
+  atomically check branch absence and push a separate tag.
 - If the branch lacks the latest release tag from its line, bring the tagged
   commit into it through a reviewed PR. Preserve tag ancestry; do not squash
   the sync PR.

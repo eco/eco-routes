@@ -103,6 +103,7 @@ describe('release workflow', () => {
         run('Recheck the publish ref', root, {
           ...env,
           VERSION: '2.13.0',
+          LAST: '2.12.9',
           RUNNER_TEMP: root,
         })
       expect(recheck().stdout).toContain('Remote branch moved')
@@ -338,7 +339,16 @@ esac
     },
   )
 
-  it.each(['absent', 'partial', 'published', 'conflict', 'untagged'])(
+  it.each([
+    'absent',
+    'partial',
+    'published',
+    'conflict',
+    'untagged',
+    'new-owner',
+    'tagged-retry',
+    'network',
+  ])(
     'resumes publication with a %s release without replacing assets',
     (state) => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-resume-'))
@@ -369,7 +379,7 @@ case "$1 $2" in
   "api --paginate")
     case "$TEST_STATE" in
       published) echo false ;;
-      absent) ;;
+      absent|new-owner|tagged-retry|network) ;;
       *) echo true ;;
     esac ;;
   "release create") touch "$RUNNER_TEMP/draft" ;;
@@ -392,9 +402,16 @@ esac
           path.join(root, 'git'),
           `#!/bin/bash
 case "$1" in
-  push) ;;
+  push) touch "$RUNNER_TEMP/source-push" ;;
   ls-remote)
-    if [ "$TEST_STATE" = untagged ]; then
+    if [ "$TEST_STATE" = network ]; then
+      exit 42
+    elif [ "$TEST_STATE" = new-owner ] || [ "$TEST_STATE" = tagged-retry ]; then
+      printf 'owner\\trefs/heads/releases/2.13.x\\n'
+      if [ "$TEST_STATE" = tagged-retry ]; then
+        printf 'reviewed\\trefs/tags/v2.13.1\\n'
+      fi
+    elif [ "$TEST_STATE" = untagged ]; then
       printf 'reviewed\\trefs/heads/unrelated\\n'
     else
       printf 'reviewed\\t%s\\n' "\${@: -1}"
@@ -405,17 +422,31 @@ esac
 `,
           { mode: 0o755 },
         )
+        const mainPatch = ['new-owner', 'tagged-retry', 'network'].includes(
+          state,
+        )
         const publish = run('Resume and publish the release', root, {
           RUNNER_TEMP: root,
           PATH: `${root}:${process.env.PATH}`,
-          VERSION: '2.13.0',
+          GITHUB_REF: 'refs/heads/main',
+          VERSION: mainPatch ? '2.13.1' : '2.13.0',
+          LAST: mainPatch ? '2.13.0' : '2.12.9',
           TEST_STATE: state,
         })
-        const rejected = state === 'conflict' || state === 'untagged'
-        expect(publish.status).toBe(rejected ? 1 : 0)
-        expect(fs.existsSync(path.join(root, 'draft'))).toBe(state === 'absent')
+        const rejected = [
+          'conflict',
+          'untagged',
+          'new-owner',
+          'network',
+        ].includes(state)
+        const createdDraft = ['absent', 'tagged-retry'].includes(state)
+        expect(publish.status).toBe(state === 'network' ? 42 : rejected ? 1 : 0)
+        expect(fs.existsSync(path.join(root, 'source-push'))).toBe(
+          state === 'absent',
+        )
+        expect(fs.existsSync(path.join(root, 'draft'))).toBe(createdDraft)
         expect(fs.existsSync(path.join(root, 'published'))).toBe(
-          state === 'absent' || state === 'partial',
+          createdDraft || state === 'partial',
         )
         expect(fs.existsSync(path.join(root, 'server', 'two.json'))).toBe(
           !rejected,
@@ -434,7 +465,9 @@ esac
     ['missing', 'releases/2.13.x', '2.13.3', '2.13.2', 0],
     ['draft', 'main', '2.14.0', '2.13.2', 1],
     ['unpublished', 'main', '2.14.0', '2.13.2', 1],
-    ['network', 'main', '2.14.0', '2.13.2', 42],
+    ['bad-deploy', 'main', '2.14.0', '2.13.2', 1],
+    ['missing-deploy', 'main', '2.14.0', '2.13.2', 128],
+    ['network', 'main', '2.14.0', '2.13.2', 128],
   ])(
     'freezes only a missing superseded pipeline line (%s, %s, %s, %s)',
     (state, branch, version, previousVersion, status) => {
@@ -442,35 +475,77 @@ esac
         path.join(os.tmpdir(), 'release-maintenance-'),
       )
       try {
-        fs.writeFileSync(
-          path.join(root, 'git'),
-          `#!/bin/bash
-case "$1" in
-  ls-remote)
-    case "$TEST_STATE" in
-      older) printf 'older\\trefs/heads/releases/2.13.x\\n' ;;
-      network) exit 42 ;;
-    esac ;;
-  rev-parse) [ "$2" = 'refs/tags/v2.13.2^{commit}' ] && echo previous ;;
-  *) exit 42 ;;
-esac
-`,
-          { mode: 0o755 },
-        )
+        const git = (...args: string[]) =>
+          execFileSync(
+            'git',
+            [
+              '-c',
+              'user.name=Test',
+              '-c',
+              'user.email=test@example.com',
+              ...args,
+            ],
+            { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+          ).trim()
+        git('init', '-q', '-b', 'main')
+        git('commit', '-qm', 'chore: prior release', '--allow-empty')
+        git('tag', 'v2.13.2')
+        git('switch', '-qc', 'hotfix')
+        git('commit', '-qm', 'fix: newer release', '--allow-empty')
+        const hotfix = git('rev-parse', 'HEAD')
+        git('tag', 'v2.13.10')
+        if (state !== 'missing-deploy') {
+          fs.mkdirSync(path.join(root, 'release'))
+          fs.writeFileSync(
+            path.join(root, 'release', 'addresses.json'),
+            JSON.stringify({
+              version: state === 'bad-deploy' ? '2.13.2' : '2.13.10',
+            }),
+          )
+          git('add', 'release/addresses.json')
+          git('commit', '-qm', 'chore: stamp the release')
+          git('tag', 'deploy/v2.13.10')
+        }
+        git('switch', '-q', 'main')
+        git('commit', '-qm', 'feat: new line', '--allow-empty')
+        if (state === 'older') git('branch', 'releases/2.13.x', 'v2.13.2')
+        if (state !== 'network') git('clone', '-q', '--bare', '.', 'remote.git')
+        git('remote', 'add', 'origin', path.join(root, 'remote.git'))
+        // The reviewed checkout does not have the newer tag or a branch that reaches it.
+        git('tag', '-d', 'v2.13.10')
+        if (state !== 'missing-deploy') git('tag', '-d', 'deploy/v2.13.10')
+        git('branch', '-D', 'hotfix')
         fs.writeFileSync(
           path.join(root, 'gh'),
           `#!/bin/bash
 if [ "$2" = --paginate ]; then
-  case "$TEST_STATE" in
-    draft) echo true ;;
-    unpublished) ;;
-    *) echo false ;;
-  esac
+  jq -r "$5" "$RUNNER_TEMP/releases.json"
   exit
 fi
 printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
 `,
           { mode: 0o755 },
+        )
+        const release = (
+          tag_name: string,
+          draft = false,
+          prerelease = false,
+        ) => ({
+          tag_name,
+          draft,
+          prerelease,
+        })
+        fs.writeFileSync(
+          path.join(root, 'releases.json'),
+          JSON.stringify([
+            release('v2.13.100', false, true),
+            release('v2.13.99', true),
+            release('v2.14.0'),
+            ...(state === 'draft' || state === 'unpublished'
+              ? []
+              : [release('v2.13.10'), release('v2.13.2')]),
+            ...(state === 'draft' ? [release('v2.13.10', true)] : []),
+          ]),
         )
         const dist = path.join(root, 'candidate', 'dist')
         fs.mkdirSync(dist, { recursive: true })
@@ -484,13 +559,12 @@ printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
           GITHUB_REPOSITORY: 'eco/eco-routes',
           GITHUB_REF: `refs/heads/${branch}`,
           VERSION: version,
-          TEST_STATE: state,
         })
         expect(result.status).toBe(status)
         const created = path.join(root, 'created')
         if (state === 'missing' && previousVersion && version === '2.14.0') {
           expect(fs.readFileSync(created, 'utf8')).toContain(
-            'ref=refs/heads/releases/2.13.x\n-f\nsha=previous\n',
+            `ref=refs/heads/releases/2.13.x\n-f\nsha=${hotfix}\n`,
           )
         } else {
           expect(fs.existsSync(created)).toBe(false)

@@ -302,7 +302,23 @@ jobs:
             --jq ".[] | select(.tag_name == \"$tag\") | .draft")
           case "$draft" in
             '')
-              git push origin "HEAD:refs/tags/${tag}"
+              existing=
+              if [ "$GITHUB_REF" = refs/heads/main ] && [ "${VERSION%.*}" = "${LAST%.*}" ]; then
+                owner_ref="refs/heads/releases/${LAST%.*}.x"
+                version_ref="refs/tags/${tag}"
+                refs=$(git ls-remote origin "$version_ref" "$owner_ref")
+                existing=$(awk -v ref="$version_ref" '$2 == ref { print $1 }' <<< "$refs")
+                if [ -n "$existing" ]; then
+                  # The stamped deploy tag has already been verified.
+                  test "$existing" = "$(git rev-parse HEAD)"
+                elif awk -v ref="$owner_ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$refs"; then
+                  echo "::error::${owner_ref#refs/heads/} now owns patches on this line. Release the fix there."
+                  exit 1
+                fi
+              fi
+              if [ -z "$existing" ]; then
+                git push origin "HEAD:refs/tags/${tag}"
+              fi
               gh release create "$tag" --draft --verify-tag --notes-file "$candidate/notes.md"
               draft=true
               ;;
@@ -359,11 +375,22 @@ jobs:
           if awk -v ref="$ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$refs"; then
             exit 0
           fi
-          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.tag_name == \"v${previous}\") | .draft")
-          if [ "$published" != false ]; then
-            echo "::error::v${previous} is not a published release. Cut ${ref#refs/heads/} manually from the last published pipeline tag on that line."
+          # A deleted maintenance branch may have published patches that main never reached.
+          tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | awk -F. -v line="v${previous%.*}" '$1 "." $2 == line && NF == 3 && $3 ~ /^(0|[1-9][0-9]*)$/' \
+            | sort -t. -k3,3n | tail -n1)
+          if [ -z "$tag" ]; then
+            echo "::error::No published stable release for ${ref#refs/heads/}; no branch was created."
             exit 1
           fi
-          commit=$(git rev-parse "refs/tags/v${previous}^{commit}")
+          source_ref="refs/tags/${tag}"
+          deploy_ref="refs/tags/deploy/${tag}"
+          git fetch --no-tags origin "${source_ref}:${source_ref}" "${deploy_ref}:${deploy_ref}"
+          commit=$(git rev-parse "${source_ref}^{commit}")
+          if [ "$(git rev-parse "${deploy_ref}^")" != "$commit" ] ||
+             [ "$(git show "${deploy_ref}:release/addresses.json" | jq -er .version)" != "${tag#v}" ]; then
+            echo "::error::deploy/${tag} does not match the published source and addresses for ${tag}."
+            exit 1
+          fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$commit" --jq .ref
