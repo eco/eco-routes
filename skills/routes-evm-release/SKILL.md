@@ -213,6 +213,7 @@ Check the tags, release and branch with the read-only commands in "After publish
 Use **Re-run failed jobs** on the original run to reuse the reviewed candidate.
 The workflow checks existing tags and assets, fills missing draft assets, and
 does not rewrite a matching published release or change its Latest status.
+A resumed draft cannot replace a newer stable release as Latest.
 It never overwrites a conflicting tag or asset. Stop on a conflict or if the
 candidate artifact has expired. Do not dispatch a fresh release to resume an
 existing version.

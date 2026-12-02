@@ -342,6 +342,7 @@ esac
   it.each([
     'absent',
     'partial',
+    'stale-draft',
     'published',
     'conflict',
     'untagged',
@@ -373,18 +374,53 @@ esac
           )
         if (state === 'published' || state === 'published-maintenance')
           fs.writeFileSync(path.join(root, 'server', 'two.json'), 'two')
+        const version = [
+          'new-owner',
+          'tagged-retry',
+          'network',
+          'current-line',
+          'superseded-line',
+          'published-maintenance',
+        ].includes(state)
+          ? '2.13.1'
+          : state === 'stale-draft'
+            ? '2.13.2'
+            : '2.13.0'
+        const releaseEntry = (
+          tag_name: string,
+          draft = false,
+          prerelease = false,
+        ) => ({
+          tag_name,
+          draft,
+          prerelease,
+        })
+        fs.writeFileSync(
+          path.join(root, 'releases.json'),
+          JSON.stringify([
+            releaseEntry('v2.12.0'),
+            releaseEntry('v9.0.0', true),
+            releaseEntry('v10.0.0', false, true),
+            ...(['absent', 'new-owner', 'tagged-retry', 'network'].includes(
+              state,
+            )
+              ? []
+              : [
+                  releaseEntry(
+                    `v${version}`,
+                    !['published', 'published-maintenance'].includes(state),
+                  ),
+                ]),
+            ...(state === 'stale-draft' ? [releaseEntry('v2.13.10')] : []),
+          ]),
+        )
         fs.writeFileSync(
           path.join(root, 'gh'),
           `#!/bin/bash
 set -eu
 server="$RUNNER_TEMP/server"
 case "$1 $2" in
-  "api --paginate")
-    case "$TEST_STATE" in
-      published|published-maintenance) echo false ;;
-      absent|new-owner|tagged-retry|network) ;;
-      *) echo true ;;
-    esac ;;
+  "api --paginate") jq -r "$5" "$RUNNER_TEMP/releases.json" ;;
   "release create") touch "$RUNNER_TEMP/draft" ;;
   "release view") find "$server" -type f | wc -l ;;
   "release download")
@@ -463,8 +499,13 @@ esac
           GITHUB_REF: maintenance
             ? 'refs/heads/releases/2.13.x'
             : 'refs/heads/main',
-          VERSION: mainPatch || maintenance ? '2.13.1' : '2.13.0',
-          LAST: mainPatch || maintenance ? '2.13.0' : '2.12.9',
+          VERSION: version,
+          LAST:
+            state === 'stale-draft'
+              ? '2.13.1'
+              : mainPatch || maintenance
+                ? '2.13.0'
+                : '2.12.9',
           TEST_STATE: state,
         })
         const rejected = [
@@ -482,11 +523,18 @@ esac
         const published = path.join(root, 'published')
         const edited =
           createdDraft ||
-          ['partial', 'current-line', 'superseded-line'].includes(state)
+          [
+            'partial',
+            'stale-draft',
+            'current-line',
+            'superseded-line',
+          ].includes(state)
         expect(fs.existsSync(published)).toBe(edited)
         if (edited) {
           expect(fs.readFileSync(published, 'utf8').split('\n')).toContain(
-            state === 'superseded-line' ? '--latest=false' : '--latest=true',
+            ['superseded-line', 'stale-draft'].includes(state)
+              ? '--latest=false'
+              : '--latest=true',
           )
         }
         expect(fs.existsSync(path.join(root, 'server', 'two.json'))).toBe(
@@ -510,6 +558,7 @@ esac
     ['draft', 'main', '2.14.0', '2.13.2', 1],
     ['unpublished', 'main', '2.14.0', '2.13.2', 1],
     ['bad-deploy', 'main', '2.14.0', '2.13.2', 1],
+    ['malformed-deploy', 'main', '2.14.0', '2.13.2', 5],
     ['missing-deploy', 'main', '2.14.0', '2.13.2', 128],
     ['network', 'main', '2.14.0', '2.13.2', 128],
   ])(
@@ -544,7 +593,7 @@ esac
             path.join(root, 'release', 'addresses.json'),
             JSON.stringify({
               version: state === 'bad-deploy' ? '2.13.2' : '2.13.10',
-            }),
+            }) + (state === 'malformed-deploy' ? '\n{' : ''),
           )
           git('add', 'release/addresses.json')
           git('commit', '-qm', 'chore: stamp the release')

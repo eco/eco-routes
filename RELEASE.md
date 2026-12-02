@@ -185,12 +185,16 @@ The job stops on conflicting tags or assets. It never overwrites them.
 If the candidate artifact has expired, the workflow cannot resume that run.
 If a promotion stops after creating its maintenance branch, leave that branch
 in place. It owns patches for the previous line; retry the promotion from `main`.
+A resumed draft older than an already published stable version publishes
+without moving GitHub Latest.
 
 - **Only the deploy tag exists and the branch moved:** an administrator must
   clear the orphaned deploy tag before starting a fresh dry run for that version.
 - **Both tags exist and an unpublished run cannot be retried:** that version is
   used up. After an administrator removes any unpublished draft, the next
   release needs a new releasable commit and uses the tagged deployment as its baseline.
+  If that was the first tag on a new line, publish a stable release on that
+  line before advancing again. A promotion cannot freeze an unpublished line.
 - **An upload left a `starter` asset:** confirm the state via the GitHub release
   assets API. Remove only the incomplete asset from the draft, then retry the
   original run. Do not replace a completed asset to make a retry pass.

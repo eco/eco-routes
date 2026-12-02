@@ -306,8 +306,9 @@ jobs:
           deploy_ref="refs/tags/deploy/${tag}"
           git fetch --no-tags origin "${source_ref}:${source_ref}" "${deploy_ref}:${deploy_ref}"
           commit=$(git rev-parse "${source_ref}^{commit}")
-          if [ "$(git rev-parse "${deploy_ref}^")" != "$commit" ] ||
-             [ "$(git show "${deploy_ref}:release/addresses.json" | jq -er .version)" != "${tag#v}" ]; then
+          deploy_parent=$(git rev-parse "${deploy_ref}^")
+          deploy_version=$(git show "${deploy_ref}:release/addresses.json" | jq -er .version)
+          if [ "$deploy_parent" != "$commit" ] || [ "$deploy_version" != "${tag#v}" ]; then
             echo "::error::deploy/${tag} does not match the published source and addresses for ${tag}."
             exit 1
           fi
@@ -344,8 +345,9 @@ jobs:
           candidate="$RUNNER_TEMP/candidate"
           downloaded="$RUNNER_TEMP/released"
           # A successful list distinguishes a missing release from an API error.
-          draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.tag_name == \"$tag\") | .draft")
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | [.tag_name, .draft, .prerelease] | @tsv')
+          draft=$(awk -F '\t' -v tag="$tag" '$1 == tag { print $2 }' <<< "$releases")
           case "$draft" in
             '')
               existing=
@@ -410,6 +412,16 @@ jobs:
             main_tag=$(git tag --merged refs/remotes/origin/main --sort=-version:refname --list 'v*' \
               | awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ && !found { print; found=1 }')
             if [ "${tag%.*}" != "${main_tag%.*}" ]; then
+              latest=(--latest=false)
+            fi
+          fi
+          if [ "${latest[0]}" = --latest=true ]; then
+            # An original run can resume its draft after a newer version has published.
+            highest=$({
+              printf '%s\n' "$tag"
+              awk -F '\t' '$2 == "false" && $3 == "false" && $1 ~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ { print $1 }' <<< "$releases"
+            } | sort -V | tail -n1)
+            if [ "$highest" != "$tag" ]; then
               latest=(--latest=false)
             fi
           fi
