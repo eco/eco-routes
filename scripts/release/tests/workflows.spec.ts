@@ -485,12 +485,9 @@ esac
           ['partial', 'current-line', 'superseded-line'].includes(state)
         expect(fs.existsSync(published)).toBe(edited)
         if (edited) {
-          expect(
-            fs
-              .readFileSync(published, 'utf8')
-              .split('\n')
-              .includes('--latest=false'),
-          ).toBe(state === 'superseded-line')
+          expect(fs.readFileSync(published, 'utf8').split('\n')).toContain(
+            state === 'superseded-line' ? '--latest=false' : '--latest=true',
+          )
         }
         expect(fs.existsSync(path.join(root, 'server', 'two.json'))).toBe(
           !rejected,
@@ -503,9 +500,12 @@ esac
 
   it.each([
     ['missing', 'main', '2.14.0', '2.13.2', 0],
+    ['missing', 'main', '3.0.0', '2.13.2', 0],
+    ['decoy', 'main', '2.14.0', '2.13.2', 0],
     ['older', 'main', '2.14.0', '2.13.2', 0],
     ['missing', 'main', '2.13.3', '2.13.2', 0],
-    ['missing', 'main', '2.14.0', null, 0],
+    ['legacy', 'main', '2.13.0', null, 0],
+    ['unpublished', 'main', '2.14.0', null, 1],
     ['missing', 'releases/2.13.x', '2.13.3', '2.13.2', 0],
     ['draft', 'main', '2.14.0', '2.13.2', 1],
     ['unpublished', 'main', '2.14.0', '2.13.2', 1],
@@ -553,6 +553,9 @@ esac
         git('switch', '-q', 'main')
         git('commit', '-qm', 'feat: new line', '--allow-empty')
         if (state === 'older') git('branch', 'releases/2.13.x', 'v2.13.2')
+        if (state === 'decoy') {
+          git('branch', 'nested/refs/heads/releases/2.13.x', 'v2.13.2')
+        }
         if (state !== 'network') git('clone', '-q', '--bare', '.', 'remote.git')
         git('remote', 'add', 'origin', path.join(root, 'remote.git'))
         // The reviewed checkout does not have the newer tag or a branch that reaches it.
@@ -603,10 +606,14 @@ printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
           GITHUB_REPOSITORY: 'eco/eco-routes',
           GITHUB_REF: `refs/heads/${branch}`,
           VERSION: version,
+          LAST: state === 'legacy' ? '2.12.0' : '2.13.2',
         })
         expect(result.status).toBe(status)
         const created = path.join(root, 'created')
-        if (state === 'missing' && previousVersion && version === '2.14.0') {
+        if (
+          ['missing', 'decoy'].includes(state) &&
+          ['2.14.0', '3.0.0'].includes(version)
+        ) {
           expect(fs.readFileSync(created, 'utf8')).toContain(
             `ref=refs/heads/releases/2.13.x\n-f\nsha=${hotfix}\n`,
           )
@@ -623,18 +630,25 @@ printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
     expect(order.indexOf('Verify the reviewed candidate')).toBeLessThan(
       order.indexOf('Tag the stamped source'),
     )
+    expect(order.indexOf('Recheck the publish ref')).toBeLessThan(
+      order.indexOf('Create the maintenance branch'),
+    )
+    expect(order.indexOf('Create the maintenance branch')).toBeLessThan(
+      order.indexOf('Tag the stamped source'),
+    )
     expect(order.indexOf('Tag the stamped source')).toBeLessThan(
       order.indexOf('Resume and publish the release'),
     )
   })
 
   it.each([
-    ['main', false, 0],
-    ['main', true, 1],
-    ['releases/2.13.x', false, 1],
+    ['main', '2.12.0', false, 0],
+    ['main', '2.13.0', false, 1],
+    ['main', '2.13.0', true, 1],
+    ['releases/2.13.x', '2.13.0', false, 1],
   ])(
-    'enforces the deploy baseline (%s, other tags: %s)',
-    (branch, hasOther, status) => {
+    'enforces the deploy baseline (%s, last: %s, other tags: %s)',
+    (branch, last, hasOther, status) => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-baseline-'))
       try {
         const git = (...args: string[]) =>
@@ -656,7 +670,7 @@ printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
           GITHUB_REF: `refs/heads/${branch}`,
           RUNNER_TEMP: root,
           VERSION: '2.13.1',
-          LAST: '2.13.0',
+          LAST: last,
         })
         expect(result.status).toBe(status)
       } finally {

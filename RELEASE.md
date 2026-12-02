@@ -7,6 +7,10 @@ person starts. Nothing is released on a push to `main`.
 A release fixes three things for every contract it contains: its bytecode, its
 version, and its address on every chain. It deploys nothing.
 
+Before the first manual release, complete [one-time setup](#one-time-setup)
+and review the proposed production inputs. Wait for the deployment pipeline
+to land; this workflow does not change the live deployment configuration.
+
 ## How to release
 
 1. Open **Actions → Release → Run workflow**. Select `main` for a new release
@@ -31,11 +35,11 @@ next version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major).
 | Version    | Locked semantic-release computes the next version and release notes from the commits since the last tag                              | Same                    |
 | Deployer   | The build reads the public repository variable `DEPLOYER_ADDRESS`. No release step reads the signing key                             | Same                    |
 | Build      | `yarn release:build` compiles the contracts, writes each contract's version, fixes every address and writes every asset into `dist/` | Same                    |
+| Freeze     | Before tagging a new `main` line, creates the superseded line's missing branch at its highest published stable version               | Skipped                 |
 | Deploy tag | A commit with the stamped contracts and `release/addresses.json` is tagged `deploy/v<version>` and pushed                            | Patch built, not pushed |
 | Attest     | Each asset gets a GitHub build attestation                                                                                           | Skipped                 |
 | Draft      | The publish job tags `v<version>` and creates a draft GitHub release with the verified assets                                        | Skipped                 |
 | Publish    | The draft's assets are compared byte for byte with `dist/`, then the release is published                                            | Skipped                 |
-| Branch     | On a new `main` line, creates the superseded pipeline line's missing branch at its latest published stable version                   | Skipped                 |
 
 `main` is never changed. The stamped source reaches git only through the
 `deploy/v<version>` tag, whose parent is the released commit.
@@ -169,16 +173,18 @@ Use **Re-run failed jobs** on the original publishing run. This reuses the
 successful build's candidate, including its reviewed digest and version.
 Do not dispatch a fresh release to resume after `v<version>` exists.
 
-| State left                                | What the retry does                                                                                |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| No tags                                   | Requires the reviewed commit to still be the branch head, then publishes                           |
-| Only `deploy/v<version>`                  | Requires the same stamped tree and parent and the same branch head                                 |
-| Both tags; no release                     | Checks both tags and creates the draft                                                             |
-| Draft with some assets                    | Checks existing assets, uploads only missing files, then verifies the full draft before publishing |
-| Published; maintenance branch step failed | Checks the published assets without changing the release, then retries branch creation             |
+| State left               | What the retry does                                                                                |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| No tags                  | Requires the reviewed commit to still be the branch head, then publishes                           |
+| Only `deploy/v<version>` | Requires the same stamped tree and parent and the same branch head                                 |
+| Both tags; no release    | Checks both tags and creates the draft                                                             |
+| Draft with some assets   | Checks existing assets, uploads only missing files, then verifies the full draft before publishing |
+| Already published        | Checks the published assets without changing the release or moving GitHub Latest                   |
 
 The job stops on conflicting tags or assets. It never overwrites them.
 If the candidate artifact has expired, the workflow cannot resume that run.
+If a promotion stops after creating its maintenance branch, leave that branch
+in place. It owns patches for the previous line; retry the promotion from `main`.
 
 - **Only the deploy tag exists and the branch moved:** an administrator must
   clear the orphaned deploy tag before starting a fresh dry run for that version.
@@ -201,32 +207,32 @@ patch on another line publishes without moving that alias. The current line
 comes from the highest stable version tag reachable from `main`.
 
 - To cut a maintenance branch early, create `releases/<major>.<minor>.x` at
-  the latest published `v<version>` tag for the line. Protect workflow changes
-  with a ruleset and allow the branch in the `release` environment before use.
+  the latest published `v<version>` tag for the line. Review the workflow on
+  that branch before dispatching.
   Merge only fixes through reviewed PRs and forward-port those fixes to `main`.
   A release needs a reachable version tag on the branch's line and its
   `deploy/v<version>` address baseline. Feature and breaking bumps are rejected.
-- When `main` publishes a newer line, the workflow creates the superseded
+- Before `main` publishes a newer line, the workflow creates the superseded
   line's branch at its highest published stable `v<version>` tag, even if that
-  tag is not reachable from `main`. An existing branch is never updated.
-  A patch, a maintenance release, and the first pipeline release create no
-  maintenance branch. Allow branch creation without granting Actions a ruleset bypass.
-- If the line has no published stable release, or its latest published stable
-  tag lacks matching pipeline deploy state, automatic branch creation fails.
-  Investigate the prior release before retrying the failed job.
+  tag is not reachable from `main`. It leaves an existing branch untouched.
+  A missing published baseline, mismatched deploy tag or failed branch creation
+  stops publication. The first pipeline release may start at legacy `v2.12.0`
+  without a deploy baseline; the run reports that it skipped the legacy freeze.
   Do not manually cut a branch while a release run is active: Git cannot
   atomically check branch absence and push a separate tag.
-- If the branch lacks the latest release tag from its line, bring the tagged
-  commit into it through a reviewed PR. Preserve tag ancestry; do not squash
-  the sync PR.
+- If an existing branch lacks the latest published source tag in its ancestry,
+  stop before releasing. Squash merging copies changes but not tag ancestry.
+  Maintainers must first arrange a reviewed merge commit under compatible
+  maintenance-branch merge rules. Do not reset the branch or move the tag.
 
 ## One-time setup
 
 A repository administrator sets these once:
 
-- **Environment `release`** with required reviewers and self-review blocked.
-  Allow `main` and only protected maintenance branches approved for release or
-  deployment. Administrators can bypass approval.
+- **Environment `release`** allows `main` and `releases/*`, requires reviewers
+  and prevents self-review. Maintenance branches can also be created manually.
+  The branch ruleset requires `Eslint, prettier and solhint` and `Test Suite`;
+  both checks must pass on the tagged commit when creating a protected branch.
 - **Repository variable `DEPLOYER_ADDRESS`**: the public address of the
   deployer. Release uses only this address. Keep `DEPLOYER_PRIVATE_KEY` in
   `release` for deployment, which must verify its signer against the release
@@ -235,6 +241,9 @@ A repository administrator sets these once:
 - **Tag ruleset** that forbids updating or deleting `v*` and `deploy/*`.
   This does not restrict tag creation. GitHub releases remain mutable;
   the workflow does not replace published assets.
+- **Legacy release cutover.** Do not merge the superseded release PR #461.
+  Close it and retire the old release branch and credentials with a maintainer.
+  Coordinate retirement of legacy deploy automation before any production deployment.
 
 ## Not part of a release
 

@@ -146,6 +146,10 @@ jobs:
             echo "::error::deploy/v${LAST} does not exist, but other deploy tags do."
             exit 1
           fi
+          if [ ! -s "$RUNNER_TEMP/previous-addresses.json" ] && [ "$LAST" != 2.12.0 ]; then
+            echo "::error::Only the legacy v2.12.0 cutover can release without a deploy baseline."
+            exit 1
+          fi
 
       # Stamps the working tree: each contract gets its version, the changed ones this
       # release's, and release/addresses.json is written. main never sees that tree; it
@@ -267,6 +271,48 @@ jobs:
             fi
           fi
 
+      # A promotion must not leave the previous line without a branch if freezing fails.
+      - name: Create the maintenance branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ] || [ "${LAST%.*}" = "${VERSION%.*}" ]; then
+            exit 0
+          fi
+          previous=$(jq -r '.previousVersion // ""' "$RUNNER_TEMP/candidate/dist/release-manifest.json")
+          if [ -z "$previous" ]; then
+            if [ "$LAST" != 2.12.0 ]; then
+              echo "::error::No pipeline baseline for v${LAST}; cannot freeze the previous line."
+              exit 1
+            fi
+            echo "::notice::The legacy v2.12.0 release has no pipeline baseline; no maintenance branch is needed for cutover."
+            exit 0
+          fi
+          ref="refs/heads/releases/${previous%.*}.x"
+          refs=$(git ls-remote origin "$ref")
+          if awk -v ref="$ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$refs"; then
+            exit 0
+          fi
+          # The highest published patch may not be reachable from main.
+          tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | awk -F. -v line="v${previous%.*}" '$1 "." $2 == line && NF == 3 && $3 ~ /^(0|[1-9][0-9]*)$/' \
+            | sort -t. -k3,3n | tail -n1)
+          if [ -z "$tag" ]; then
+            echo "::error::No published stable release for ${ref#refs/heads/}; cannot freeze the previous line."
+            exit 1
+          fi
+          source_ref="refs/tags/${tag}"
+          deploy_ref="refs/tags/deploy/${tag}"
+          git fetch --no-tags origin "${source_ref}:${source_ref}" "${deploy_ref}:${deploy_ref}"
+          commit=$(git rev-parse "${source_ref}^{commit}")
+          if [ "$(git rev-parse "${deploy_ref}^")" != "$commit" ] ||
+             [ "$(git show "${deploy_ref}:release/addresses.json" | jq -er .version)" != "${tag#v}" ]; then
+            echo "::error::deploy/${tag} does not match the published source and addresses for ${tag}."
+            exit 1
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$commit" --jq .ref
+
       - name: Tag the stamped source
         run: |
           git apply --index --include='contracts/**' --include='release/addresses.json' "$RUNNER_TEMP/candidate/stamped.patch"
@@ -359,7 +405,7 @@ jobs:
             gh release download "$tag" --dir "$downloaded"
           fi
           diff -r "$candidate/dist" "$downloaded"
-          latest=()
+          latest=(--latest=true)
           if [ "$GITHUB_REF" != refs/heads/main ]; then
             main_tag=$(git tag --merged refs/remotes/origin/main --sort=-version:refname --list 'v*' \
               | awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ && !found { print; found=1 }')
@@ -368,37 +414,3 @@ jobs:
             fi
           fi
           gh release edit "$tag" --draft=false "${latest[@]}"
-
-      # Freeze only the superseded pipeline line, without updating an existing ref.
-      - name: Create the maintenance branch
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          previous=$(jq -r '.previousVersion // ""' "$RUNNER_TEMP/candidate/dist/release-manifest.json")
-          if [ "$GITHUB_REF" != refs/heads/main ] || [ -z "$previous" ] || [ "${previous%.*}" = "${VERSION%.*}" ]; then
-            exit 0
-          fi
-          ref="refs/heads/releases/${previous%.*}.x"
-          refs=$(git ls-remote origin "$ref")
-          if awk -v ref="$ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$refs"; then
-            exit 0
-          fi
-          # A deleted maintenance branch may have published patches that main never reached.
-          tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
-            | awk -F. -v line="v${previous%.*}" '$1 "." $2 == line && NF == 3 && $3 ~ /^(0|[1-9][0-9]*)$/' \
-            | sort -t. -k3,3n | tail -n1)
-          if [ -z "$tag" ]; then
-            echo "::error::No published stable release for ${ref#refs/heads/}; no branch was created."
-            exit 1
-          fi
-          source_ref="refs/tags/${tag}"
-          deploy_ref="refs/tags/deploy/${tag}"
-          git fetch --no-tags origin "${source_ref}:${source_ref}" "${deploy_ref}:${deploy_ref}"
-          commit=$(git rev-parse "${source_ref}^{commit}")
-          if [ "$(git rev-parse "${deploy_ref}^")" != "$commit" ] ||
-             [ "$(git show "${deploy_ref}:release/addresses.json" | jq -er .version)" != "${tag#v}" ]; then
-            echo "::error::deploy/${tag} does not match the published source and addresses for ${tag}."
-            exit 1
-          fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$commit" --jq .ref

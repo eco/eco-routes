@@ -125,17 +125,17 @@ The build checks the remote branch before computing a version and checks patch o
 
 A real run does these steps in order:
 
-| Step       | What happens                                                                                                               |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Preflight  | Checks the remote SHA before versioning, then checks the compiler and prior release                                        |
-| Version    | Locked semantic-release computes the next version and release notes without remote write access                            |
-| Build      | `yarn release:build` uses public `DEPLOYER_ADDRESS` to fix addresses, stamp contracts and write `dist/`                    |
-| Approval   | A reviewer approves the `release` publish job; it checks the digest and the remote SHA                                     |
-| Deploy tag | Pushes `deploy/v<version>`                                                                                                 |
-| Attest     | Each asset gets a GitHub build attestation                                                                                 |
-| Draft      | The publish job verifies or creates `v<version>` and uploads any missing draft assets                                      |
-| Publish    | Compares every uploaded asset with `dist/`. Publishes the draft or leaves a matching published release unchanged           |
-| Branch     | When `main` advances a line, creates the superseded pipeline line's missing branch at its highest published stable version |
+| Step       | What happens                                                                                                           |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Preflight  | Checks the remote SHA before versioning, then checks the compiler and prior release                                    |
+| Version    | Locked semantic-release computes the next version and release notes without remote write access                        |
+| Build      | `yarn release:build` uses public `DEPLOYER_ADDRESS` to fix addresses, stamp contracts and write `dist/`                |
+| Approval   | A reviewer approves the `release` publish job; it checks the digest and the remote SHA                                 |
+| Freeze     | Before tagging a new `main` line, creates the superseded line's missing branch at its highest published stable version |
+| Deploy tag | Pushes `deploy/v<version>`                                                                                             |
+| Attest     | Each asset gets a GitHub build attestation                                                                             |
+| Draft      | The publish job verifies or creates `v<version>` and uploads any missing draft assets                                  |
+| Publish    | Compares every uploaded asset with `dist/`. Publishes the draft or leaves a matching published release unchanged       |
 
 Record the run URL and its commit. Do not publish by hand beside a running workflow. Workflow success alone is not proof of the release. Do the checks below.
 
@@ -212,14 +212,14 @@ Edit these files only when the user asked for the change. State which addresses 
 Check the tags, release and branch with the read-only commands in "After publishing".
 Use **Re-run failed jobs** on the original run to reuse the reviewed candidate.
 The workflow checks existing tags and assets, fills missing draft assets, and
-retries maintenance branch creation if the release is already published.
+does not rewrite a matching published release or change its Latest status.
 It never overwrites a conflicting tag or asset. Stop on a conflict or if the
 candidate artifact has expired. Do not dispatch a fresh release to resume an
 existing version.
 
 For orphaned tags, expired artifacts, or `starter` draft assets, follow [When a run fails](../../RELEASE.md#when-a-run-fails).
 
-A maintenance release requires branch protection, environment access, and a previous pipeline release on its line. Operators can cut the branch at the latest published stable tag before `main` advances, but never while a release run is active: Git cannot atomically check branch absence and push a separate tag. Merge reviewed fixes only and forward-port them to `main`. If automatic branch creation fails because there is no published stable release with matching pipeline deploy state, investigate before retrying.
+A maintenance release needs a previous pipeline release on its line. Follow [Patching an earlier line](../../RELEASE.md#patching-an-earlier-line) for branch creation and tag ancestry. Never cut a branch while Release is active. A missing published baseline or failed freeze blocks promotion before it writes release tags. The legacy EVM `v2.12.0` cutover reports a skip instead. If a promotion fails after freezing, leave the branch in place and retry the promotion.
 
 Older-line patches leave GitHub's **Latest** release unchanged. A patch on
 `main`'s current tagged line can still become Latest.
