@@ -213,7 +213,7 @@ describe('release workflow', () => {
     }
   })
 
-  it.each(['absent', 'partial', 'published', 'conflict'])(
+  it.each(['absent', 'partial', 'published', 'conflict', 'untagged'])(
     'resumes publication with a %s release without replacing assets',
     (state) => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-resume-'))
@@ -268,7 +268,13 @@ esac
           `#!/bin/bash
 case "$1" in
   push) ;;
-  ls-remote|rev-parse) echo reviewed ;;
+  ls-remote)
+    if [ "$TEST_STATE" = untagged ]; then
+      printf 'reviewed\\trefs/heads/unrelated\\n'
+    else
+      printf 'reviewed\\t%s\\n' "\${@: -1}"
+    fi ;;
+  rev-parse) echo reviewed ;;
   *) exit 42 ;;
 esac
 `,
@@ -280,13 +286,14 @@ esac
           VERSION: '2.13.0',
           TEST_STATE: state,
         })
-        expect(publish.status).toBe(state === 'conflict' ? 1 : 0)
+        const rejected = state === 'conflict' || state === 'untagged'
+        expect(publish.status).toBe(rejected ? 1 : 0)
         expect(fs.existsSync(path.join(root, 'draft'))).toBe(state === 'absent')
         expect(fs.existsSync(path.join(root, 'published'))).toBe(
           state === 'absent' || state === 'partial',
         )
         expect(fs.existsSync(path.join(root, 'server', 'two.json'))).toBe(
-          state !== 'conflict',
+          !rejected,
         )
       } finally {
         fs.rmSync(root, { recursive: true, force: true })

@@ -11,8 +11,8 @@ version, and its address on every chain. It deploys nothing.
 
 1. Open **Actions → Release → Run workflow** on `main`. Leave `dry_run`
    ticked. The build runs without approval or write permissions.
-2. Review the addresses and changes in the summary. The attached
-   `release-v<version>-dry-run` artifact has the assets under `dist/`.
+2. Confirm the deployer matches the intended wallet. Review the addresses and
+   changes. The `release-v<version>-dry-run` artifact has the assets under `dist/`.
 3. Run the workflow again with `dry_run` unticked. Copy the summary's commit
    SHA into `commit` and its release candidate digest into `digest`.
 4. A `release` environment reviewer approves the publish job. It verifies the
@@ -178,6 +178,15 @@ Do not dispatch a fresh release to resume after `v<version>` exists.
 
 The job stops on conflicting tags or assets. It never overwrites them.
 If the candidate artifact has expired, the workflow cannot resume that run.
+
+- **Only the deploy tag exists and the branch moved:** an administrator must
+  clear the orphaned deploy tag before starting a fresh dry run for that version.
+- **Both tags exist and an unpublished run cannot be retried:** that version is
+  used up. After an administrator removes any unpublished draft, the next
+  release needs a new releasable commit and uses the tagged deployment as its baseline.
+- **An upload left a `starter` asset:** confirm the state via the GitHub release
+  assets API. Remove only the incomplete asset from the draft, then retry the
+  original run. Do not replace a completed asset to make a retry pass.
 
 ## Patching an earlier line
 

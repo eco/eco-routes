@@ -54,7 +54,7 @@ jobs:
             echo "::error::Use the full commit SHA from the reviewed dry run."
             exit 1
           fi
-          remote_commit=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+          remote_commit=$(git ls-remote origin "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref { print $1 }')
           if [ "$remote_commit" != "$COMMIT" ]; then
             echo "::error::Remote branch moved. Review a fresh dry run."
             exit 1
@@ -87,7 +87,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           if [ "$DRY_RUN" != true ]; then
-            echo "::error::No new release to publish. Review a fresh dry run."
+            echo "::error::No new release to publish. If resuming, use Re-run failed jobs on the original run."
             exit 1
           fi
           echo "## No release: no releasable commits since the last tag" >> "$GITHUB_STEP_SUMMARY"
@@ -107,7 +107,8 @@ jobs:
           fi
           # semantic-release only sees tags reachable from this branch. A tag for this
           # version anywhere else means the version is taken.
-          existing=$(git ls-remote origin "refs/tags/v${VERSION}")
+          ref="refs/tags/v${VERSION}"
+          existing=$(git ls-remote origin "$ref" | awk -v ref="$ref" '$2 == ref { print $1 }')
           if [ -n "$existing" ]; then
             echo "::error::Tag v${VERSION} already exists and is not part of this branch's history."
             exit 1
@@ -216,17 +217,21 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           manifest="$RUNNER_TEMP/candidate/dist/release-manifest.json"
           test "$(jq -er .version "$manifest")" = "$VERSION"
-          test "$(jq -er .source.commit "$manifest")" = "$(git rev-parse HEAD)"
           head=$(git rev-parse HEAD)
-          existing=$(git ls-remote origin "refs/tags/v${VERSION}" | cut -f1)
+          test "$(jq -er .source.commit "$manifest")" = "$head"
+          version_ref="refs/tags/v${VERSION}"
+          deploy_ref="refs/tags/deploy/v${VERSION}"
+          # ls-remote matches ref-name tails; accept only the complete ref name.
+          refs=$(git ls-remote origin "$version_ref" "$deploy_ref" "$GITHUB_REF")
+          existing=$(awk -v ref="$version_ref" '$2 == ref { print $1 }' <<< "$refs")
           if [ -n "$existing" ]; then
-            deploy=$(git ls-remote origin "refs/tags/deploy/v${VERSION}")
+            deploy=$(awk -v ref="$deploy_ref" '$2 == ref { print $1 }' <<< "$refs")
             if [ "$existing" != "$head" ] || [ -z "$deploy" ]; then
               echo "::error::v${VERSION} conflicts with the reviewed release."
               exit 1
             fi
           else
-            remote_commit=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+            remote_commit=$(awk -v ref="$GITHUB_REF" '$2 == ref { print $1 }' <<< "$refs")
             if [ "$remote_commit" != "$head" ]; then
               echo "::error::Remote branch moved during approval. Review a fresh dry run."
               exit 1
@@ -241,7 +246,8 @@ jobs:
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit-tree "$(git write-tree)" -p HEAD -m "chore: versions and addresses for v${VERSION}")
           tag="deploy/v${VERSION}"
-          existing=$(git ls-remote origin "refs/tags/${tag}" | cut -f1)
+          ref="refs/tags/${tag}"
+          existing=$(git ls-remote origin "$ref" | awk -v ref="$ref" '$2 == ref { print $1 }')
           if [ -n "$existing" ]; then
             git fetch --no-tags origin "refs/tags/${tag}"
             test "$(git rev-parse "FETCH_HEAD^{tree}")" = "$(git rev-parse "${commit}^{tree}")"
@@ -272,8 +278,12 @@ jobs:
               draft=true
               ;;
             true|false)
-              existing=$(git ls-remote origin "refs/tags/${tag}" | cut -f1)
-              test "$existing" = "$(git rev-parse HEAD)"
+              ref="refs/tags/${tag}"
+              existing=$(git ls-remote origin "$ref" | awk -v ref="$ref" '$2 == ref { print $1 }')
+              if [ "$existing" != "$(git rev-parse HEAD)" ]; then
+                echo "::error::Release $tag has no matching source tag for the reviewed commit."
+                exit 1
+              fi
               ;;
             *) echo "::error::Multiple releases for $tag"; exit 1 ;;
           esac
@@ -312,7 +322,8 @@ jobs:
       - name: Update the maintenance branch
         run: |
           branch="releases/${VERSION%.*}.x"
-          tip=$(git ls-remote origin "refs/heads/${branch}" | cut -f1)
+          ref="refs/heads/${branch}"
+          tip=$(git ls-remote origin "$ref" | awk -v ref="$ref" '$2 == ref { print $1 }')
           if [ -z "$tip" ] || git merge-base --is-ancestor "$tip" HEAD; then
             git push origin "HEAD:refs/heads/${branch}"
           else

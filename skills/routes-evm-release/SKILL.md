@@ -113,7 +113,7 @@ Report every moved address and its cause to the user before publishing. A moved 
 Publish only after these hold:
 
 - The dry run came from the same commit of the same branch. Set `REVIEWED_SHA` from its summary. Recompute and compare `REVIEWED_DIGEST` from the downloaded artifact as described in [Release evidence](references/release-evidence.md#release-and-assets).
-- The user reviewed the version, the addresses and every move.
+- The user confirmed the deployer matches the intended wallet and reviewed the version, addresses and every move.
 - The user authorized publication of that version from that branch in this conversation.
 
 ```bash
@@ -215,6 +215,8 @@ retries the maintenance branch update if the release is already published.
 It never overwrites a conflicting tag or asset. Stop on a conflict or if the
 candidate artifact has expired. Do not dispatch a fresh release to resume an
 existing version.
+
+For orphaned tags, expired artifacts, or `starter` draft assets, follow [When a run fails](../../RELEASE.md#when-a-run-fails).
 
 A release from `releases/<major>.<minor>.x` requires branch protection, environment access and a later release line on `main`. Until then, release the patch from `main`.
 
