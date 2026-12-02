@@ -73,10 +73,47 @@ export function entriesOf(value: ArgValue | undefined): ArgValue[] {
   return []
 }
 
+/**
+ * A whole number as written, or undefined. A JSON number above 2^53 is
+ * refused: it was rounded when the file was read.
+ */
+export function integer(value: ArgValue | undefined): bigint | undefined {
+  const exact =
+    typeof value === 'number'
+      ? Number.isSafeInteger(value)
+      : typeof value === 'string' && /^-?(0x[0-9a-fA-F]+|\d+)$/.test(value)
+  return exact ? BigInt(value as string | number) : undefined
+}
+
+/** What is wrong with how a value is written, wherever it is nested */
+function valueProblems(value: ArgValue): string[] {
+  if (value === null) return ['null is not a value']
+  if (typeof value !== 'object') return []
+  if (!Array.isArray(value) && WITHOUT_OWN_CHAIN in value) {
+    const entries = value[WITHOUT_OWN_CHAIN]
+    const wellFormed =
+      Object.keys(value).length === 1 &&
+      Array.isArray(entries) &&
+      entries.every(
+        (entry) =>
+          typeof entry === 'object' &&
+          entry !== null &&
+          !Array.isArray(entry) &&
+          integer(entry.chainId) !== undefined,
+      )
+    if (!wellFormed) {
+      return [
+        `${WITHOUT_OWN_CHAIN} must be the only key and hold a list of entries that each have a chainId`,
+      ]
+    }
+  }
+  return Object.values(value).flatMap(valueProblems)
+}
+
 /** Every string inside an argument value, keys included */
 function strings(value: ArgValue): string[] {
   if (typeof value === 'string') return [value]
-  if (typeof value !== 'object') return []
+  if (typeof value !== 'object' || value === null) return []
   return [
     ...(Array.isArray(value) ? [] : Object.keys(value)),
     ...Object.values(value).flatMap(strings),
@@ -212,6 +249,10 @@ function instanceProblems(
     }
   }
   const chains = Object.keys(instance.chains ?? {})
+  const written = [undefined, ...chains].flatMap((chain) =>
+    valueProblems(argsOn(instance, chain)),
+  )
+  for (const problem of new Set(written)) problems.push(`${name}: ${problem}`)
   const referenced = [undefined, ...chains].flatMap((chain) =>
     references(argsOn(instance, chain)),
   )

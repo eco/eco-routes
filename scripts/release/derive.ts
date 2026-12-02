@@ -265,7 +265,10 @@ function deriveRecord(
         input.deployer,
         CREATEX.address,
         prefix,
-        build.placeholderCodeHash,
+        // The released bytes, version included. A contract that returns to
+        // earlier code gets a new version, so with only the placeholder bytes
+        // here it would return to the address that holds the earlier bytes.
+        keccak256(build.creationCode),
         releaseArgsHash,
         Object.values(dependencies),
         BigInt(saltNumber),
@@ -328,15 +331,16 @@ function exceptionsOf(
       `${where}: its salt is lower than in v${previousVersion}. A salt is only ever raised`,
     )
   }
-  if (now.identity === before.identity) {
-    if (now.creationCodeHash !== before.creationCodeHash) {
-      throw new Error(
-        `${where}: nothing about it changed, but it compiles to other bytes than in v${previousVersion}`,
-      )
-    }
-    return []
+  if (
+    now.placeholderCodeHash === before.placeholderCodeHash &&
+    now.creationCodeHash !== before.creationCodeHash
+  ) {
+    throw new Error(
+      `${where}: its code did not change, but it compiles to other bytes than in v${previousVersion}`,
+    )
   }
-  if (now.placeholderCodeHash !== before.placeholderCodeHash) return []
+  if (now.identity === before.identity) return []
+  if (now.creationCodeHash !== before.creationCodeHash) return []
 
   const moved = Object.keys(now.dependencies).filter(
     (dependency) =>

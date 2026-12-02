@@ -1,9 +1,10 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { pad, zeroAddress, type AbiParameter } from 'viem'
+import { pad, toHex, zeroAddress, type AbiParameter } from 'viem'
 import { encodeArgs } from '../args'
 import {
   isChainInvariant,
+  type ArgValue,
   type ReleaseConfig,
   type SaltsConfig,
 } from '../config'
@@ -36,7 +37,9 @@ const config = (): ReleaseConfig => ({
       args: {
         portal: '@Portal',
         provers: ['@self', '$solana_cctp_prover'],
-        domainConfig: [{ domain: 5, chainId: 1399811149 }],
+        domainConfig: {
+          $withoutOwnChain: [{ domain: 5, chainId: 1399811149 }],
+        },
         maxPairsConfig: [{ domain: 5, maxPairs: 24 }],
       },
       deployArgs: ['transmitter'],
@@ -234,6 +237,90 @@ describe('validateConfig', () => {
       ),
     ).toContain('PolymerProver: _solanaPolymerChainId must be set and not 0')
   })
+
+  it('refuses a domain table the constructor would revert on', () => {
+    const table = (entries: ArgValue): string =>
+      problems((c) => (c.production.HyperProver.args.domainConfig = entries))
+    const lane = { domain: 1, chainId: 1 }
+
+    expect(table([lane, { domain: 1, chainId: 10 }])).toContain(
+      'HyperProver: domainConfig lists a domain twice',
+    )
+    expect(table([lane, { domain: 10, chainId: 1 }])).toContain(
+      'HyperProver: domainConfig lists a chainId twice',
+    )
+    expect(table([{ domain: 0, chainId: 1 }])).toContain(
+      'HyperProver: domainConfig has domain 0',
+    )
+    expect(table([{ domain: 1, chainId: 0 }])).toContain(
+      'HyperProver: domainConfig has chainId 0',
+    )
+    expect(table([{ domain: 1 }])).toContain(
+      'HyperProver: every domainConfig entry needs a whole-number domain and chainId',
+    )
+  })
+
+  it('holds a CCTP domain table to what CCTPProver accepts', () => {
+    const table = (entries: ArgValue): string =>
+      problems((c) => (c.production.CCTPProver.args.domainConfig = entries))
+    const solana = { domain: 5, chainId: 1399811149 }
+
+    // Circle's domain of Ethereum is 0
+    expect(
+      table({ $withoutOwnChain: [{ domain: 0, chainId: 1 }, solana] }),
+    ).toBe('')
+    // A plain list would include the chain deployed to, which reverts
+    expect(table([solana])).toContain(
+      'CCTPProver: domainConfig must be written { "$withoutOwnChain": [...] }',
+    )
+    expect(
+      table({ $withoutOwnChain: [{ domain: '4294967296', chainId: 1 }] }),
+    ).toContain('CCTPProver: a CCTP domain has at most 32 bits')
+  })
+
+  it('refuses a CCTP pair cap of 0 and a domain capped twice', () => {
+    const caps = (entries: ArgValue): string =>
+      problems((c) => (c.production.CCTPProver.args.maxPairsConfig = entries))
+
+    expect(caps([{ domain: 5, maxPairs: 0 }])).toContain(
+      'CCTPProver: every maxPairs must be 1 or more',
+    )
+    expect(
+      caps([
+        { domain: 5, maxPairs: 6 },
+        { domain: 5, maxPairs: 7 },
+      ]),
+    ).toContain('CCTPProver: maxPairsConfig caps a domain twice')
+  })
+
+  it('refuses a Polymer log size the constructor would revert on', () => {
+    const size = (value: ArgValue): string =>
+      problems((c) => (c.production.PolymerProver.args._maxLogDataSize = value))
+
+    expect(size(32768)).toBe('')
+    for (const value of [0, 32769]) {
+      expect(size(value)).toContain(
+        'PolymerProver: _maxLogDataSize must be 1 to 32768',
+      )
+    }
+  })
+
+  it('refuses a list without own chain that is written wrongly, and null', () => {
+    const table = (entries: unknown): string =>
+      problems(
+        (c) =>
+          (c.production.HyperProver.args.domainConfig = entries as ArgValue),
+      )
+    const wrong =
+      'HyperProver: $withoutOwnChain must be the only key and hold a list of entries that each have a chainId'
+
+    expect(table({ $withoutOwnChain: 'x' })).toContain(wrong)
+    expect(table({ $withoutOwnChain: [{ domain: 1 }] })).toContain(wrong)
+    expect(
+      table({ $withoutOwnChain: [{ domain: 1, chainId: 1 }], also: [] }),
+    ).toContain(wrong)
+    expect(table(null)).toContain('HyperProver: null is not a value')
+  })
 })
 
 describe('encodeArgs', () => {
@@ -339,6 +426,21 @@ describe('encodeArgs', () => {
         { addresses: {}, self: SELF_ADDRESS },
       ),
     ).toThrow('@self cannot fill a uint256')
+  })
+
+  it('refuses a number that JSON has already rounded', () => {
+    const SELECTOR: AbiParameter[] = [{ name: 'domain', type: 'uint64' }]
+    const encode = (domain: ArgValue): string =>
+      encodeArgs(SELECTOR, { domain }, { addresses: {} })
+    const wrong =
+      'domain must be a whole number, written as a string when it is above 2^53'
+
+    // Base's CCIP selector: as a JSON number it reads as ...198912
+    expect(() => encode(Number('15971525489660198786'))).toThrow(wrong)
+    expect(() => encode('')).toThrow(wrong)
+    expect(encode('15971525489660198786')).toBe(
+      pad(toHex(15971525489660198786n)),
+    )
   })
 })
 

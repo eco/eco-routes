@@ -3,7 +3,8 @@
     "main",
     {
       "name": "releases/+([0-9]).+([0-9]).x",
-      "range": "${name.replace('releases/', '')}"
+      "range": "${name.replace('releases/', '')}",
+      "channel": false
     }
   ],
   "plugins": [

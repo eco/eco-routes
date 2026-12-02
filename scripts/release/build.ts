@@ -239,33 +239,41 @@ function standardJsonInput(
   return input
 }
 
-/** One line per instance, for the run summary */
-function summarize(addresses: AddressesFile, previous?: AddressesFile): string {
-  const rows = Object.entries(addresses.production).flatMap(([name, record]) =>
-    [
-      { label: name, chain: undefined as string | undefined, now: record },
-      ...Object.entries(record.chains).map(([chain, now]) => ({
-        label: `${name} on chain ${chain}`,
-        chain,
-        now,
-      })),
-    ].map(({ label, chain, now }) => {
+/** One line per instance and per chain that has or had its own address */
+export function summarize(
+  addresses: AddressesFile,
+  previous?: AddressesFile,
+): string {
+  const rows = Object.entries(addresses.production).flatMap(
+    ([name, record]) => {
       const before = previous?.production[name]
-      const was =
-        chain === undefined ? before : (before?.chains[chain] ?? before)
-      const causes = addresses.exceptions
-        .filter(
-          (exception) =>
-            exception.instance === name && exception.chain === chain,
-        )
-        .map(({ rule, cause }) => `${rule}: ${cause}`)
-      const change = !was
-        ? 'new'
-        : was.address === now.address
-          ? 'unchanged'
-          : `moved (${causes.join('; ') || 'its code changed'})`
-      return `| ${label} | ${now.codeVersion} | \`${now.address}\` | ${change} |`
-    }),
+      // A chain that lost its own arguments moved to the address of the others
+      const chains = Array.from(
+        new Set([
+          ...Object.keys(record.chains),
+          ...Object.keys(before?.chains ?? {}),
+        ]),
+      )
+      return [undefined, ...chains].map((chain) => {
+        const label = chain === undefined ? name : `${name} on chain ${chain}`
+        const now =
+          chain === undefined ? record : (record.chains[chain] ?? record)
+        const was =
+          chain === undefined ? before : (before?.chains[chain] ?? before)
+        const causes = addresses.exceptions
+          .filter(
+            (exception) =>
+              exception.instance === name && exception.chain === chain,
+          )
+          .map(({ rule, cause }) => `${rule}: ${cause}`)
+        const change = !was
+          ? 'new'
+          : was.address === now.address
+            ? 'unchanged'
+            : `moved (${causes.join('; ') || 'its code changed'})`
+        return `| ${label} | ${now.codeVersion} | \`${now.address}\` | ${change} |`
+      })
+    },
   )
   return [
     `## v${addresses.version}`,
@@ -280,9 +288,10 @@ function summarize(addresses: AddressesFile, previous?: AddressesFile): string {
 }
 
 /**
- * Checks a directory of release assets against itself: every file is listed
- * with its hash, nothing else is there, and every address follows from the
- * other assets.
+ * Checks a directory of release assets against itself: every asset the
+ * configuration calls for is there, every file is listed with its hash,
+ * nothing else is there, the assets agree with each other, and every address
+ * follows from them.
  */
 export function verifyDist(outDir: string, prefix?: string): void {
   const read = (file: string): string =>
@@ -315,10 +324,46 @@ export function verifyDist(outDir: string, prefix?: string): void {
 
   const addresses: AddressesFile = JSON.parse(read('addresses.json'))
   const config: ReleaseConfig = JSON.parse(read('instances.json'))
+  const names = Object.values(config.production).map(({ contract }) =>
+    contractName(contract),
+  )
+  const missing = [
+    ...names.flatMap((name) => [
+      `${name}.abi.json`,
+      `${name}.artifact.json`,
+      `${name}.standard-json-input.json`,
+    ]),
+    ...(config.interfaces ?? []).map(
+      (contract) => `${contractName(contract)}.abi.json`,
+    ),
+    'salts.json',
+  ].filter((file) => !files.includes(file))
+  if (missing.length > 0) {
+    throw new Error(`The release lacks ${missing.join(', ')}`)
+  }
+  for (const field of ['version', 'previousVersion', 'deployer'] as const) {
+    if (manifest[field] !== addresses[field]) {
+      throw new Error(`${MANIFEST} and addresses.json disagree on ${field}`)
+    }
+  }
+
   const contracts: Record<string, ContractBuild> = Object.fromEntries(
     Object.values(config.production).map(({ contract }) => {
       const name = contractName(contract)
       const artifact = JSON.parse(read(`${name}.artifact.json`))
+      const listed = manifest.contracts[name]
+      if (
+        artifact.contract !== contract ||
+        artifact.codeVersion !== listed?.codeVersion ||
+        keccak256(artifact.bytecode.object) !== listed.creationCodeHash
+      ) {
+        throw new Error(
+          `${name}.artifact.json is not the contract ${MANIFEST} lists`,
+        )
+      }
+      if (read(`${name}.abi.json`) !== json(artifact.abi)) {
+        throw new Error(`${name}.abi.json is not the ABI of its artifact`)
+      }
       return [
         contract,
         {
@@ -338,9 +383,9 @@ export function verifyDist(outDir: string, prefix?: string): void {
     contracts,
     prefix,
   })
-  if (
-    JSON.stringify(derived.production) !== JSON.stringify(addresses.production)
-  ) {
+  // Without the previous release, what moved since then cannot be rederived
+  const expected = { ...addresses, previousVersion: null, exceptions: [] }
+  if (JSON.stringify(derived) !== JSON.stringify(expected)) {
     throw new Error(
       'addresses.json does not follow from the other release assets',
     )

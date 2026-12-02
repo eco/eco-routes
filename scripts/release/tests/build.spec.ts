@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -176,6 +177,84 @@ describe('buildRelease', () => {
     expect(() => verifyDist(path.join(tampered, 'dist'), 'e')).toThrow(
       /The release has .*Extra\.abi\.json.* but lists/,
     )
+  })
+
+  it('notices a release that lists itself correctly but lacks an asset or contradicts itself', () => {
+    /** A copy of the first release, changed, with both hash lists redone */
+    const tampered = (change: (dir: string) => void): (() => void) => {
+      const dir = path.join(checkout(), 'dist')
+      fs.cpSync(path.join(firstRoot, 'dist'), dir, { recursive: true })
+      change(dir)
+      const sha = (file: string): string =>
+        createHash('sha256')
+          .update(fs.readFileSync(path.join(dir, file)))
+          .digest('hex')
+      const files = fs
+        .readdirSync(dir)
+        .filter((file) => file !== 'SHA256SUMS')
+        .sort()
+      rewrite(dir, 'release-manifest.json', (manifest) => {
+        manifest.assets = Object.fromEntries(
+          files
+            .filter((file) => file !== 'release-manifest.json')
+            .map((file) => [file, sha(file)]),
+        )
+      })
+      fs.writeFileSync(
+        path.join(dir, 'SHA256SUMS'),
+        files.map((file) => `${sha(file)}  ${file}\n`).join(''),
+      )
+      return () => verifyDist(dir, 'e')
+    }
+    const rewrite = <T = Record<string, unknown>>(
+      dir: string,
+      file: string,
+      change: (content: T) => void,
+    ): void => {
+      const content: T = JSON.parse(
+        fs.readFileSync(path.join(dir, file), 'utf8'),
+      )
+      change(content)
+      fs.writeFileSync(path.join(dir, file), JSON.stringify(content))
+    }
+
+    expect(tampered(() => undefined)).not.toThrow()
+    expect(
+      tampered((dir) =>
+        fs.rmSync(path.join(dir, 'Portal.standard-json-input.json')),
+      ),
+    ).toThrow('The release lacks Portal.standard-json-input.json')
+    expect(
+      tampered((dir) => fs.rmSync(path.join(dir, 'IPortal.abi.json'))),
+    ).toThrow('The release lacks IPortal.abi.json')
+    expect(
+      tampered((dir) =>
+        rewrite(dir, 'release-manifest.json', (manifest) => {
+          manifest.deployer = '0x2222222222222222222222222222222222222222'
+        }),
+      ),
+    ).toThrow('release-manifest.json and addresses.json disagree on deployer')
+    expect(
+      tampered((dir) =>
+        rewrite(dir, 'addresses.json', (addresses) => {
+          addresses.createx = '0x2222222222222222222222222222222222222222'
+        }),
+      ),
+    ).toThrow('addresses.json does not follow from the other release assets')
+    expect(
+      tampered((dir) =>
+        rewrite(dir, 'HyperProver.artifact.json', (artifact) => {
+          artifact.codeVersion = '9.9.9'
+        }),
+      ),
+    ).toThrow(
+      'HyperProver.artifact.json is not the contract release-manifest.json lists',
+    )
+    expect(
+      tampered((dir) =>
+        rewrite<unknown[]>(dir, 'HyperProver.abi.json', (abi) => abi.pop()),
+      ),
+    ).toThrow('HyperProver.abi.json is not the ABI of its artifact')
   })
 
   it('notices an address that does not follow from the other assets', () => {

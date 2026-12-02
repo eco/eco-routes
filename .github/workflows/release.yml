@@ -7,6 +7,10 @@ on:
         description: "Compute the version and every address and build every asset, but publish nothing"
         type: boolean
         default: true
+      commit:
+        description: "Only when publishing: the full commit SHA of the dry run that was reviewed"
+        type: string
+        default: ""
 
 concurrency:
   group: release
@@ -24,10 +28,37 @@ defaults:
     shell: bash
 
 jobs:
-  release:
+  # Every address a release fixes follows from the address of the account that deploys. It
+  # is derived from the key the deploy workflow signs with, so the two cannot differ.
+  #
+  # This is the only job that can read the key. It checks out nothing and installs no
+  # dependency, so no code of this repository or of its packages runs beside the key. Its
+  # environment is also the gate of the whole run: a reviewer approves here, and only
+  # main and releases/** may enter.
+  deployer:
     runs-on: ubuntu-latest
-    # Holds DEPLOYER_PRIVATE_KEY, the key every deployment is signed with.
     environment: release
+    permissions: {}
+    outputs:
+      address: ${{ steps.derive.outputs.address }}
+    steps:
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+          cache: false
+
+      - name: Derive the deployer address
+        id: derive
+        env:
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+        run: |
+          address=$(cast wallet address --private-key "$DEPLOYER_PRIVATE_KEY")
+          echo "address=${address}" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: deployer
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
@@ -71,8 +102,17 @@ jobs:
         env:
           VERSION: ${{ steps.dry.outputs.new_release_version }}
           LAST: ${{ steps.dry.outputs.last_release_version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          COMMIT: ${{ inputs.commit }}
         run: |
           forge --version | grep -F "Version: ${FOUNDRY_VERSION#v}"
+          # The build gives the same bytes for the same commit, so publishing the commit
+          # of the dry run publishes what was reviewed. A branch that moved since then is
+          # stopped here, before anything is pushed.
+          if [ "$DRY_RUN" != true ] && [ "$COMMIT" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::This run is at $(git rev-parse HEAD), but 'commit' is '${COMMIT}'. Give the full SHA of the dry run that was reviewed."
+            exit 1
+          fi
           # Without a release of 2.12.0 or later behind it, the version was computed from
           # the legacy v1.x tags.
           if [ "$(printf '%s\n' 2.12.0 "$LAST" | sort -V | head -1)" != 2.12.0 ]; then
@@ -89,30 +129,20 @@ jobs:
       # An instance keeps its address when nothing about it changed since the previous
       # release, whose addresses are in that release's deploy tag. Before the first pipeline
       # release there is no deploy tag and every instance is new. A missing tag later would
-      # silently move every address, so that fails.
+      # silently move every address, so that fails. This version's own deploy tag does not
+      # count: a run that failed after pushing it is run again.
       - name: Load the previous release's addresses
         if: steps.dry.outputs.new_release_published == 'true'
         env:
+          VERSION: ${{ steps.dry.outputs.new_release_version }}
           LAST: ${{ steps.dry.outputs.last_release_version }}
         run: |
           if git rev-parse -q --verify "refs/tags/deploy/v${LAST}" > /dev/null; then
             git show "deploy/v${LAST}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
-          elif [ -n "$(git tag --list 'deploy/v*')" ]; then
+          elif [ -n "$(git for-each-ref --exclude="refs/tags/deploy/v${VERSION}" 'refs/tags/deploy/v*')" ]; then
             echo "::error::deploy/v${LAST} does not exist, but other deploy tags do."
             exit 1
           fi
-
-      # Every address a release fixes follows from the address of the account that deploys.
-      # It is derived from the key the deploy workflow signs with, so the two cannot differ.
-      # This is the only step that sees the key; the build gets the address.
-      - name: Derive the deployer address
-        id: deployer
-        if: steps.dry.outputs.new_release_published == 'true'
-        env:
-          DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
-        run: |
-          address=$(cast wallet address --private-key "$DEPLOYER_PRIVATE_KEY")
-          echo "address=${address}" >> "$GITHUB_OUTPUT"
 
       # Stamps the working tree: each contract gets its version, the changed ones this
       # release's, and release/addresses.json is written. main never sees that tree; it
@@ -121,7 +151,7 @@ jobs:
         if: steps.dry.outputs.new_release_published == 'true'
         env:
           VERSION: ${{ steps.dry.outputs.new_release_version }}
-          DEPLOYER: ${{ steps.deployer.outputs.address }}
+          DEPLOYER: ${{ needs.deployer.outputs.address }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           previous=()
@@ -131,7 +161,7 @@ jobs:
           yarn release:build --version "$VERSION" --commit "$(git rev-parse HEAD)" \
             --deployer "$DEPLOYER" "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"
           if [ "$DRY_RUN" = true ]; then
-            echo "Dry run: nothing was published." >> "$GITHUB_STEP_SUMMARY"
+            echo "Dry run of commit \`$(git rev-parse HEAD)\`: nothing was published. To publish it, give this SHA as \`commit\`." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # Explorers verify, and reproduce.yml rebuilds, the source as deployed, so tag a commit
@@ -187,25 +217,37 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # semantic-release releases nothing when the branch moved during the run. The deploy
+      # tag is pushed by then, so that must fail and not pass as a release.
       - name: Check the draft and publish it
-        if: steps.semantic.outputs.new_release_published == 'true'
+        if: steps.dry.outputs.new_release_published == 'true' && !inputs.dry_run
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.dry.outputs.new_release_version }}
+          PUBLISHED: ${{ steps.semantic.outputs.new_release_published }}
           RELEASED: ${{ steps.semantic.outputs.new_release_version }}
         run: |
-          test "$RELEASED" = "$VERSION"
+          if [ "$PUBLISHED" != true ] || [ "$RELEASED" != "$VERSION" ]; then
+            echo "::error::semantic-release did not create v${VERSION}, but deploy/v${VERSION} is pushed. See RELEASE.md, 'When a run fails'."
+            exit 1
+          fi
           test "$(git rev-parse "v${VERSION}^{commit}")" = "$(git rev-parse HEAD)"
           gh release download "v${VERSION}" --dir "$RUNNER_TEMP/released"
           diff -r dist "$RUNNER_TEMP/released"
           gh release edit "v${VERSION}" --draft=false
 
-      - name: Create maintenance branch
-        if: steps.semantic.outputs.new_release_published == 'true'
+      # Moves the line's branch up to this release, so a later patch on that branch starts
+      # from the line's latest release: semantic-release refuses a maintenance branch that
+      # lacks a release of its own line. A branch with commits of its own is left alone.
+      - name: Update the maintenance branch
+        if: steps.dry.outputs.new_release_published == 'true' && !inputs.dry_run
         env:
           VERSION: ${{ steps.dry.outputs.new_release_version }}
         run: |
           branch="releases/${VERSION%.*}.x"
-          if [ -z "$(git ls-remote origin "refs/heads/${branch}")" ]; then
-            git push origin "v${VERSION}^{commit}:refs/heads/${branch}"
+          tip=$(git ls-remote origin "refs/heads/${branch}" | cut -f1)
+          if [ -z "$tip" ] || git merge-base --is-ancestor "$tip" HEAD; then
+            git push origin "HEAD:refs/heads/${branch}"
+          else
+            echo "::warning::${branch} has commits that v${VERSION} lacks and was not moved. Merge v${VERSION} into it before releasing from it."
           fi

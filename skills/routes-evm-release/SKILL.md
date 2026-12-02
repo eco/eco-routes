@@ -52,7 +52,7 @@ Each release has two tags:
 
 ## Dry run
 
-The workflow is started by a person. `dry_run` defaults to ticked. A reviewer of the `release` environment approves every run, including a dry run. Runs share the concurrency group `release` and do not cancel each other.
+The workflow is started by a person. `dry_run` defaults to ticked. Its first job, `deployer`, is in the `release` environment: a reviewer approves it in every run, including a dry run, and only that job can read the deployer key. Runs share the concurrency group `release` and do not cancel each other.
 
 After authorization for this exact dispatch, set `WORKFLOW_REF` to the reviewed release branch:
 
@@ -60,7 +60,7 @@ After authorization for this exact dispatch, set `WORKFLOW_REF` to the reviewed 
 gh workflow run release.yml --repo eco/eco-routes --ref "$WORKFLOW_REF" -f dry_run=true
 ```
 
-A dry run computes the version, builds every asset and builds the deploy commit. It pushes no tag, creates no release and creates no branch. It skips attestation. Its version and addresses are exactly what a real run from the same commit publishes.
+A dry run computes the version, builds every asset and builds the deploy commit. It pushes no tag, creates no release and creates no branch. It skips attestation. Its version and addresses are exactly what a real run from the same commit publishes. Its summary ends with the commit SHA that a real run needs as `commit`.
 
 If the summary says `No release: no releasable commits since the last tag`, report that. Do not manufacture a version bump.
 
@@ -94,7 +94,7 @@ Check these in the artifact:
 | Why an unchanged contract moved            | `addresses.json` `.exceptions`                                                                                                  |
 | Asset hashes                               | `SHA256SUMS`: `(cd "$EVIDENCE_DIR/dry-run" && shasum -a 256 -c SHA256SUMS)`                                                     |
 
-Changed bytes always give a new address. The summary shows `moved (its code changed)` for that case. An instance whose bytes did not change moves only for a listed exception:
+Changed bytes always give a new address. The summary shows `moved (its code changed)` for that case. A contract whose change was reverted also counts as changed: it gets this release's version, so its bytes differ from the earlier ones. An instance whose bytes did not change moves only for a listed exception:
 
 | Rule         | Cause                                           | Example                                                          |
 | ------------ | ----------------------------------------------- | ---------------------------------------------------------------- |
@@ -111,27 +111,29 @@ Report every moved address and its cause to the user before publishing. A moved 
 
 Publish only after these hold:
 
-- The dry run came from the same commit of the same branch.
+- The dry run came from the same commit of the same branch. Set `REVIEWED_SHA` to the full SHA its summary shows.
 - The user reviewed the version, the addresses and every move.
 - The user authorized publication of that version from that branch in this conversation.
 
 ```bash
-gh workflow run release.yml --repo eco/eco-routes --ref "$WORKFLOW_REF" -f dry_run=false
+gh workflow run release.yml --repo eco/eco-routes --ref "$WORKFLOW_REF" -f dry_run=false -f commit="$REVIEWED_SHA"
 ```
+
+The run stops in preflight, before it pushes anything, when the branch is no longer at `commit`. Do a new dry run then; do not pass the new SHA without a review.
 
 A real run does these steps in order:
 
-| Step       | What happens                                                                                                                      |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Version    | semantic-release computes the next version                                                                                        |
-| Preflight  | Checks the Foundry version, that the last release is `v2.12.0` or later, and that `v<version>` does not exist outside this branch |
-| Deployer   | Derives the deployer's address from `DEPLOYER_PRIVATE_KEY`. No other step sees the key                                            |
-| Build      | `yarn release:build` stamps the contracts, fixes every address and writes every asset into `dist/`                                |
-| Deploy tag | Pushes `deploy/v<version>`                                                                                                        |
-| Attest     | Each asset gets a GitHub build attestation                                                                                        |
-| Draft      | semantic-release tags `v<version>` and creates a draft release with the assets                                                    |
-| Publish    | Compares the draft's assets byte for byte with `dist/`, then publishes the release                                                |
-| Branch     | Creates `releases/<major>.<minor>.x` from the tag if it does not exist                                                            |
+| Step       | What happens                                                                                                                                                      |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Deployer   | A job of its own derives the deployer's address from `DEPLOYER_PRIVATE_KEY`. It runs no code of this repository                                                   |
+| Version    | semantic-release computes the next version                                                                                                                        |
+| Preflight  | Checks the Foundry version, that the branch is at `commit`, that the last release is `v2.12.0` or later, and that `v<version>` does not exist outside this branch |
+| Build      | `yarn release:build` stamps the contracts, fixes every address and writes every asset into `dist/`                                                                |
+| Deploy tag | Pushes `deploy/v<version>`                                                                                                                                        |
+| Attest     | Each asset gets a GitHub build attestation                                                                                                                        |
+| Draft      | semantic-release tags `v<version>` and creates a draft release with the assets                                                                                    |
+| Publish    | Compares the draft's assets byte for byte with `dist/`, then publishes the release                                                                                |
+| Branch     | Creates `releases/<major>.<minor>.x` at the release, or moves it up to the release. Warns and leaves a branch with commits of its own                             |
 
 Record the run URL and its commit. Do not publish by hand beside a running workflow. Workflow success alone is not proof of the release. Do the checks below.
 
@@ -179,6 +181,8 @@ Rules:
 - Every constructor parameter is in exactly one of `args` and `deployArgs`.
 - In an argument, `@Name` is the address of another instance, `@self` is the instance's own address, and `$name` is a value only a deployment knows.
 - `{ "$withoutOwnChain": [...] }` is a list from which a deployment drops the entry whose `chainId` is the chain it deploys to.
+- A number above 2^53, such as a CCIP chain selector, is written as a string. The build refuses it as a JSON number, which would be rounded.
+- An argument is part of the address as written: `"200000"` and `200000` are two different arguments.
 - `deployArgs` are not part of the address.
 - The deployer is in neither file. The workflow derives its address from the `DEPLOYER_PRIVATE_KEY` secret of the `release` environment. Replacing that key moves every address.
 - `release/salts.json` lists every instance in `release/instances.json` with its number, including those at 0. It lists no other instance.
@@ -194,9 +198,9 @@ Which contracts may differ on one chain:
 
 No instance may refer with `@Name` to an instance of the three per-chain contracts. A per-chain argument may replace only a parameter that is already in `args`.
 
-The build also checks contract rules in `scripts/release/rules.ts` before it compiles. Examples: whitelist size and duplicates, aggregator members, the Solana cap of `CCTPProver`, the Solana chain ids of `PolymerProver`. A failure lists every problem under `Invalid release configuration:`.
+The build also checks contract rules in `scripts/release/rules.ts` before it compiles. They cover what a constructor would revert on, because a published release cannot be corrected. Examples: whitelist size and duplicates, aggregator members, duplicate or zero entries in a domain table, the pair caps of `CCTPProver`, the log size and Solana chain ids of `PolymerProver`. A failure lists every problem under `Invalid release configuration:`.
 
-A pull request that touches `contracts/`, `release/`, `scripts/release/`, `foundry.toml`, `remappings.txt` or `yarn.lock` runs the `Address impact` workflow. Its summary shows what a release from that pull request would move, compared with the latest release and built with that release's deployer. Before the first release it only says that every instance is new. Its versions are placeholders: a changed contract shows `0.0.0`, and a moved `create2` address is not the one the release will fix. Read that summary before you approve a parameter or salt change.
+A pull request that touches `contracts/`, `release/`, `scripts/release/`, `foundry.toml`, `remappings.txt`, `yarn.lock`, `package.json` or `release.yml` runs the `Address impact` workflow. Its summary shows what a release from that pull request would move, compared with the latest release its base descends from and built with that release's deployer. Before the first release it builds the release and only says that every instance is new. Its versions are placeholders: a changed contract shows `0.0.0`, and a moved address is not the one the release will fix. Read that summary before you approve a parameter or salt change.
 
 Edit these files only when the user asked for the change. State which addresses the change moves and through which rule. An edit reaches a release only through a merged pull request.
 
@@ -204,14 +208,16 @@ Edit these files only when the user asked for the change. State which addresses 
 
 First find what state the failed run left. Check the tags, the releases and the branch with the read-only commands in "After publishing".
 
-| Failed                                                     | State left                    | What to do                                                                                                               |
-| ---------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Before the deploy tag is pushed                            | Nothing                       | Run again                                                                                                                |
-| After the deploy tag, before `v<version>` exists           | `deploy/v<version>`           | Run again from the same commit. The run requires the existing tag to hold the same source on the same parent             |
-| After `v<version>` exists, before the release is published | Both tags and a draft release | The version is used up. Delete the draft. The next release takes the next version and continues from `deploy/v<version>` |
-| Creating the maintenance branch                            | A published release           | Create `releases/<major>.<minor>.x` from the tag by hand                                                                 |
+| Failed                                                     | State left                    | What to do                                                                                                                                                                   |
+| ---------------------------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Before the deploy tag is pushed                            | Nothing                       | Run again                                                                                                                                                                    |
+| After the deploy tag, before `v<version>` exists           | `deploy/v<version>`           | Run again from the same commit. The run requires the existing tag to hold the same source on the same parent                                                                 |
+| After `v<version>` exists, before the release is published | Both tags and a draft release | The version is used up. Delete the draft. The next release takes the next version and continues from `deploy/v<version>`. Its summary compares with that unpublished version |
+| Updating the maintenance branch                            | A published release           | Create `releases/<major>.<minor>.x` from the tag by hand, or merge the tag into it                                                                                           |
 
-A run never overwrites a tag or a release. If `main` moved after a deploy tag was pushed and the computed version is the same, the run fails on the tag's parent. An administrator removes that deploy tag.
+A run never overwrites a tag or a release. If a deploy tag was pushed and the branch has moved since, the computed version is the same but the tag's parent is not. An administrator removes that deploy tag.
+
+A release from `releases/<major>.<minor>.x` works only after `main` has released a later line; semantic-release refuses it before that. Until then, release the patch from `main`.
 
 Every recovery write needs its own authorization: a new dispatch with `dry_run` unticked, deleting a draft, pushing a branch, removing a tag. Propose the action from the table and wait.
 

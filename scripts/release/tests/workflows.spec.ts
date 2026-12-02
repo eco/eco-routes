@@ -26,7 +26,7 @@ describe('release workflow', () => {
 
   it('starts only by hand and is a dry run unless told otherwise', () => {
     expect(workflow('release.yml')).toMatch(
-      /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}dry_run:\n(?: {8}.*\n)* {8}default: true\n\nconcurrency:\n {2}group: release\n {2}cancel-in-progress: false\n/m,
+      /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}dry_run:\n(?: {8}.*\n)* {8}default: true\n {6}commit:\n(?: {8}.*\n)*\nconcurrency:\n {2}group: release\n {2}cancel-in-progress: false\n/m,
     )
   })
 
@@ -44,7 +44,7 @@ describe('release workflow', () => {
       'Attest the release assets',
       'Create the draft release',
       'Check the draft and publish it',
-      'Create maintenance branch',
+      'Update the maintenance branch',
     ])
     expect(release['Compute next version (dry run)']).toMatch(
       /^ {10}dry_run: true$/m,
@@ -64,32 +64,66 @@ describe('release workflow', () => {
     }
     for (const step of [
       'Check the draft and publish it',
-      'Create maintenance branch',
+      'Update the maintenance branch',
     ]) {
       expect(release[step]).toMatch(
-        /^ {8}if: steps\.semantic\.outputs\.new_release_published == 'true'$/m,
+        /^ {8}if: steps\.dry\.outputs\.new_release_published == 'true' && !inputs\.dry_run$/m,
       )
     }
   })
 
-  it('shows the deployer key to one step, which hands on only the address', () => {
-    const withKey = order.filter((step) =>
-      release[step].includes('DEPLOYER_PRIVATE_KEY'),
+  it('lets one job read the deployer key, and that job runs nothing of the repository', () => {
+    const text = workflow('release.yml').replace(/^\s*#.*\n/gm, '')
+    const deployerJob = text.slice(
+      text.indexOf('\n  deployer:\n'),
+      text.indexOf('\n  release:\n'),
     )
+    const releaseJob = text.slice(text.indexOf('\n  release:\n'))
 
-    expect(withKey).toEqual(['Derive the deployer address'])
-    expect(release['Derive the deployer address']).not.toMatch(
-      /yarn|npx|node |uses:/,
-    )
+    expect(deployerJob).toContain('\n    environment: release\n')
+    expect(deployerJob).toContain('\n    permissions: {}\n')
+    expect(deployerJob.match(/uses: [^@\s]+/g)).toEqual([
+      'uses: foundry-rs/foundry-toolchain',
+    ])
+    expect(deployerJob).not.toMatch(/yarn|npx|node |git /)
+    expect(releaseJob).toContain('\n    needs: deployer\n')
+    expect(releaseJob).not.toMatch(/DEPLOYER_PRIVATE_KEY|environment:/)
     expect(release['Build the release']).toContain(
-      'DEPLOYER: ${{ steps.deployer.outputs.address }}',
+      'DEPLOYER: ${{ needs.deployer.outputs.address }}',
     )
-    expect(workflow('release.yml').match(/secrets\.\w+/g)).toEqual([
-      'secrets.GITHUB_TOKEN',
+    expect(text.match(/secrets\.\w+/g)).toEqual([
       'secrets.DEPLOYER_PRIVATE_KEY',
       'secrets.GITHUB_TOKEN',
       'secrets.GITHUB_TOKEN',
+      'secrets.GITHUB_TOKEN',
     ])
+  })
+
+  it('publishes only the commit whose dry run was reviewed', () => {
+    const preflight = release['Preflight']
+
+    expect(preflight).toContain('COMMIT: ${{ inputs.commit }}')
+    expect(preflight).toMatch(
+      /if \[ "\$DRY_RUN" != true \] && \[ "\$COMMIT" != "\$\(git rev-parse HEAD\)" \]; then\n\s+echo "::error::.*\n\s+exit 1/,
+    )
+    expect(order.indexOf('Preflight')).toBeLessThan(
+      order.indexOf('Tag the stamped source'),
+    )
+  })
+
+  it('fails when the deploy tag is pushed but no release was created', () => {
+    expect(release['Check the draft and publish it']).toMatch(
+      /if \[ "\$PUBLISHED" != true \] \|\| \[ "\$RELEASED" != "\$VERSION" \]; then\n\s+echo "::error::.*\n\s+exit 1/,
+    )
+  })
+
+  it('moves a maintenance branch forward only', () => {
+    const branch = release['Update the maintenance branch']
+
+    expect(branch).toMatch(
+      /if \[ -z "\$tip" \] \|\| git merge-base --is-ancestor "\$tip" HEAD; then\n\s+git push origin "HEAD:refs\/heads\/\$\{branch\}"\n\s+else\n\s+echo "::warning::/,
+    )
+    expect(branch).not.toMatch(/--force|\+HEAD/)
   })
 
   it('tags the stamped source before the release exists', () => {
@@ -123,10 +157,27 @@ describe('release workflow', () => {
     expect(workflow('release.yml')).not.toMatch(/\|\| true|continue-on-error/)
   })
 
-  it('refuses to treat every instance as new once a deploy tag exists', () => {
+  it('refuses to treat every instance as new once another deploy tag exists', () => {
     expect(release["Load the previous release's addresses"]).toMatch(
-      /elif \[ -n "\$\(git tag --list 'deploy\/v\*'\)" \]; then\n\s+echo "::error::.*\n\s+exit 1/,
+      /elif \[ -n "\$\(git for-each-ref --exclude="refs\/tags\/deploy\/v\$\{VERSION\}" 'refs\/tags\/deploy\/v\*'\)" \]; then\n\s+echo "::error::.*\n\s+exit 1/,
     )
+  })
+
+  // On a channel of its own, semantic-release would first "add" the line's
+  // earlier releases to that channel, and create a public release for a tag
+  // that has none.
+  it('releases a maintenance line on the default channel', () => {
+    const { branches } = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, '.releaserc.json'), 'utf8'),
+    )
+
+    expect(branches).toEqual([
+      'main',
+      expect.objectContaining({
+        name: 'releases/+([0-9]).+([0-9]).x',
+        channel: false,
+      }),
+    ])
   })
 
   it('uses one semantic-release, pinned, for the version and for the release', () => {
@@ -143,15 +194,28 @@ describe('release workflow', () => {
 })
 
 describe('workflows that rebuild a release', () => {
-  it.each(['reproduce.yml', 'address-impact.yml'])(
-    '%s builds with the Foundry that release.yml builds with',
-    (name) => {
-      expect(pin('release.yml', 'FOUNDRY_VERSION')).toMatch(/^v\d+\.\d+\.\d+$/)
-      expect(pin(name, 'FOUNDRY_VERSION')).toBe(
-        pin('release.yml', 'FOUNDRY_VERSION'),
-      )
-    },
-  )
+  it('address-impact.yml builds with the Foundry that release.yml builds with', () => {
+    expect(pin('release.yml', 'FOUNDRY_VERSION')).toMatch(/^v\d+\.\d+\.\d+$/)
+    expect(pin('address-impact.yml', 'FOUNDRY_VERSION')).toBe(
+      pin('release.yml', 'FOUNDRY_VERSION'),
+    )
+  })
+
+  it('reproduce.yml rebuilds the tag, with the Foundry that release pinned', () => {
+    const reproduce = steps('reproduce.yml')
+
+    expect(reproduce['Checkout the release commit']).toContain(
+      'ref: refs/tags/${{ inputs.tag }}',
+    )
+    // The same pattern as pin() above, read from the checked-out release
+    expect(reproduce["Read the release's Foundry version"]).toContain(
+      `sed -n 's/^  FOUNDRY_VERSION: "\\(.*\\)"$/\\1/p' .github/workflows/release.yml`,
+    )
+    expect(reproduce['Setup Foundry']).toContain(
+      'version: ${{ steps.pin.outputs.foundry }}',
+    )
+    expect(workflow('reproduce.yml')).not.toContain('env.FOUNDRY_VERSION')
+  })
 
   it.each(['reproduce.yml', 'address-impact.yml'])(
     '%s can read the repository and nothing more',

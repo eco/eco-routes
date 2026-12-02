@@ -8,10 +8,6 @@ on:
         type: string
         required: true
 
-env:
-  # Must equal release.yml: a release is rebuilt with what built it.
-  FOUNDRY_VERSION: "v1.5.1"
-
 defaults:
   run:
     shell: bash
@@ -31,11 +27,21 @@ jobs:
             exit 1
           fi
 
+      # refs/tags, so that a branch of the same name cannot stand in for the release.
       - name: Checkout the release commit
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: refs/tags/${{ inputs.tag }}
           fetch-depth: 0 # the deploy tags of this release and the one before it
+
+      # A release is rebuilt with the Foundry that built it. That is the pin in the
+      # release's own release.yml, not the one on the branch this workflow runs from.
+      - name: Read the release's Foundry version
+        id: pin
+        run: |
+          foundry=$(sed -n 's/^  FOUNDRY_VERSION: "\(.*\)"$/\1/p' .github/workflows/release.yml)
+          test -n "$foundry"
+          echo "foundry=${foundry}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node
         uses: actions/setup-node@v7.1.0
@@ -49,7 +55,7 @@ jobs:
       - name: Setup Foundry
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
-          version: ${{ env.FOUNDRY_VERSION }}
+          version: ${{ steps.pin.outputs.foundry }}
 
       # Runs the release build again from the release commit and requires every published
       # asset, and the source tagged deploy/<tag>, to be byte for byte what it produces. The

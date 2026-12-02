@@ -1,11 +1,13 @@
 import {
   keccak256,
+  stringToHex,
   zeroAddress,
   type Abi,
   type AbiParameter,
   type Address,
   type Hex,
 } from 'viem'
+import { summarize } from '../build'
 import type { ReleaseConfig, SaltsConfig } from '../config'
 import {
   codeVersions,
@@ -164,8 +166,8 @@ function release(
       {
         abi,
         placeholderCodeHash: keccak256(code(contract)),
-        // The real code carries its version; here that is the last byte
-        creationCode: `${code(contract)}${versions[contract] === '1.0.0' ? '00' : '01'}`,
+        // The real code carries its version; here the version follows it
+        creationCode: `${code(contract)}${stringToHex(versions[contract]).slice(2)}`,
         codeVersion: versions[contract],
       },
     ]),
@@ -210,12 +212,12 @@ describe('deriveRelease', () => {
         ]),
       ),
     ).toEqual({
-      Portal: 'create2 0xec03cF259FdCdb646eb28e2Ac2c79b5C9b946c0f',
-      IntentChainer: 'create2 0xec05A7F119Bf95636831Cd2Cc5FAb211Ed069FC7',
-      LocalProver: 'create2 0xEC095E0eBD483469d399E7FFAca61CA19b2498A7',
-      HyperProver: 'create3 0xeC02035136B02bB0F0f2ef15dB6f9aEe7085919D',
-      LayerZeroProver: 'create3 0xeC020C2793Cbf798CfaE23B7400011d12FDD864C',
-      AggregatorProver: 'create2 0xec0b3A13496433A7A191B9f051559a7F685a3cbF',
+      Portal: 'create2 0xEc05404d5caF220327C59153977cF1fCB0b128cE',
+      IntentChainer: 'create2 0xeC0FC863B53487a2f63431cA192aee34E8A35EfD',
+      LocalProver: 'create2 0xeC0f463f5Aec6DE2681Df85e0E5bfa678F34CD45',
+      HyperProver: 'create3 0xec07d7834902e2f8c1b30f370c98010c4882ca14',
+      LayerZeroProver: 'create3 0xEC05D474feDA05C51b6D980f489Fd466367814f9',
+      AggregatorProver: 'create2 0xEc0a0432291b3BD57271ec72BF4717dE0bdfcF0D',
     })
     expect(pinned.exceptions).toEqual([])
   })
@@ -242,6 +244,23 @@ describe('deriveRelease', () => {
     expect(second.exceptions).toEqual([
       { instance: 'AggregatorProver', rule: 'E1', cause: 'HyperProver moved' },
     ])
+  })
+
+  it('does not return to an address that holds earlier bytes when a change is reverted', () => {
+    const second = release('1.1.0', first, { code: { [HYPER]: '0x7004' } })
+    const third = release('1.2.0', second)
+    const hyper = (file: AddressesFile) => file.production.HyperProver
+
+    expect(hyper(third).placeholderCodeHash).toBe(
+      hyper(first).placeholderCodeHash,
+    )
+    expect(hyper(third).codeVersion).toBe('1.2.0')
+    expect(hyper(third).creationCodeHash).not.toBe(
+      hyper(first).creationCodeHash,
+    )
+    expect([hyper(first).address, hyper(second).address]).not.toContain(
+      hyper(third).address,
+    )
   })
 
   it('moves everything bound to the Portal when the Portal changes', () => {
@@ -341,6 +360,23 @@ describe('deriveRelease', () => {
     ])
   })
 
+  it('reports a chain that lost its own arguments as moved', () => {
+    const changed = config()
+    changed.production.AggregatorProver.chains = {
+      '480': { args: { members: ['@HyperProver'] } },
+    }
+    const second = release('1.1.0', first, { config: changed })
+    const third = release('1.2.0', second)
+    const row = summarize(third, second)
+      .split('\n')
+      .find((line) => line.startsWith('| AggregatorProver on chain 480 |'))
+
+    expect(third.production.AggregatorProver.chains).toEqual({})
+    expect(row).toBe(
+      `| AggregatorProver on chain 480 | 1.0.0 | \`${third.production.AggregatorProver.address}\` | moved (E2: a release argument changed) |`,
+    )
+  })
+
   it('lists no chain whose salt and arguments are those of every other chain', () => {
     const listed = salts()
     listed.production.AggregatorProver.chains = { '8453': 0 }
@@ -396,7 +432,7 @@ describe('deriveRelease', () => {
     second.production.Portal.creationCodeHash = keccak256('0x00')
 
     expect(() => release('1.2.0', second)).toThrow(
-      /Portal: nothing about it changed, but it compiles to other bytes than in v1\.1\.0/,
+      /Portal: its code did not change, but it compiles to other bytes than in v1\.1\.0/,
     )
   })
 
@@ -420,10 +456,12 @@ describe('deriveRelease', () => {
 
   it('refuses an argument that does not fit its parameter', () => {
     const changed = config()
-    changed.production.HyperProver.args.domainConfig = [{ domain: 1 }]
+    changed.production.HyperProver.args.domainConfig = [
+      { domain: 1, chainId: 1, lane: 1 },
+    ]
 
     expect(() => release('1.0.0', undefined, { config: changed })).toThrow(
-      'HyperProver: domainConfig needs chainId',
+      'HyperProver: domainConfig has no field lane',
     )
   })
 

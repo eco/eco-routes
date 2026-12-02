@@ -9,7 +9,9 @@ on:
       - "foundry.toml"
       - "remappings.txt"
       - "yarn.lock"
+      - "package.json"
       - ".github/workflows/address-impact.yml"
+      - ".github/workflows/release.yml"
 
 env:
   # Must equal release.yml, or this would not predict what a release does.
@@ -46,18 +48,23 @@ jobs:
           version: ${{ env.FOUNDRY_VERSION }}
 
       # Builds what a release from this pull request would contain and compares it with
-      # the latest release, using that release's deployer. The version is the placeholder,
-      # so a changed contract shows 0.0.0 and a moved create2 address is not the one the
-      # release will fix. Before the first release there is nothing to compare with.
+      # the latest release this branch descends from, using that release's deployer. That
+      # is the release semantic-release would continue from, so a patch line compares with
+      # its own line. The version is the placeholder, so a changed contract shows 0.0.0
+      # and a moved create2 address is not the one the release will fix.
       - name: Compare with the latest release
         run: |
-          latest=$(git tag --list 'deploy/v*' --sort=-v:refname | head -1)
-          if [ -z "$latest" ]; then
-            echo "No release has fixed addresses yet: every instance of the next release is new." >> "$GITHUB_STEP_SUMMARY"
+          last=$(git tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname | head -1)
+          if ! git rev-parse -q --verify "refs/tags/deploy/${last}" > /dev/null; then
+            # Nothing to compare with yet. Build anyway, with a deployer that is nobody's,
+            # so that a configuration the build refuses fails here and not in a release.
+            yarn release:build --version 0.0.0 --commit "$(git rev-parse HEAD)" \
+              --deployer 0x000000000000000000000000000000000000dEaD > /dev/null
+            echo "No release has fixed addresses yet: every instance of the next release is new. The release builds." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          git show "${latest}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
-          echo "What a release from this pull request would move. Versions and moved addresses are placeholders." >> "$GITHUB_STEP_SUMMARY"
+          git show "deploy/${last}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
+          echo "What a release from this pull request would move since ${last}. Versions and moved addresses are placeholders." >> "$GITHUB_STEP_SUMMARY"
           yarn release:build --version 0.0.0 --commit "$(git rev-parse HEAD)" \
             --deployer "$(jq -r .deployer "$RUNNER_TEMP/previous-addresses.json")" \
             --previous "$RUNNER_TEMP/previous-addresses.json" --summary "$GITHUB_STEP_SUMMARY"

@@ -6,7 +6,8 @@
  * - `$name` is an input that only the deployment knows (a Solana program id).
  * - `{ "$withoutOwnChain": [...] }` is a list without the entry of the chain
  *   deployed to.
- * - Everything else is a literal: numbers may be written as decimal strings.
+ * - Everything else is a literal. A number above 2^53 is written as a string:
+ *   JSON would round it.
  */
 import {
   encodeAbiParameters,
@@ -19,6 +20,7 @@ import {
 } from 'viem'
 import {
   entriesOf,
+  integer,
   SELF,
   WITHOUT_OWN_CHAIN,
   type Args,
@@ -119,10 +121,13 @@ function coerce(
     return input
   }
   if (/^u?int\d*$/.test(parameter.type)) {
-    if (typeof value !== 'string' && typeof value !== 'number') {
-      throw new Error(`${parameter.name} must be a number`)
+    const number = integer(value)
+    if (number === undefined) {
+      throw new Error(
+        `${parameter.name} must be a whole number, written as a string when it is above 2^53`,
+      )
     }
-    return BigInt(value)
+    return number
   }
   return value
 }
