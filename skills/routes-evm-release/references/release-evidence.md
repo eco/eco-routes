@@ -18,7 +18,7 @@ Re-read these at the intended release ref before you act:
 
 ## Evidence to collect for a release
 
-Set `VERSION` to the version without `v`. Use a fresh `EVIDENCE_DIR`. Every command below only reads.
+Set `VERSION` to the version without `v`. Set `WORKFLOW_REF` to the short branch name from the reviewed publishing run, not from the downloaded assets. Use a fresh `EVIDENCE_DIR`. Every command below only reads.
 
 ### Source and tags
 
@@ -58,10 +58,10 @@ Set `VERSION` to the version without `v`. Use a fresh `EVIDENCE_DIR`. Every comm
 
 ### Provenance
 
-| Command                                                                                                                                                           | What it proves                                                                                                                    |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml --source-ref refs/heads/main`, for each asset | The asset was attested by the `Release` workflow on `main`                                                                        |
-| A successful `Reproduce release` run for `v${VERSION}`                                                                                                            | Every published asset, and the source at `deploy/v${VERSION}`, are byte for byte what the build produces from the released commit |
+| Command                                                                                                                                                                      | What it proves                                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml --source-ref "refs/heads/$WORKFLOW_REF"`, for each asset | The asset was attested by the `Release` workflow on the reviewed branch                                                           |
+| A successful `Reproduce release` run for `v${VERSION}`                                                                                                                       | Every published asset, and the source at `deploy/v${VERSION}`, are byte for byte what the build produces from the released commit |
 
 ### Report
 

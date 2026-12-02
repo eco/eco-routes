@@ -9,12 +9,13 @@ version, and its address on every chain. It deploys nothing.
 
 ## How to release
 
-1. Open **Actions → Release → Run workflow** on `main`. Leave `dry_run`
-   ticked. The build runs without approval or write permissions.
+1. Open **Actions → Release → Run workflow**. Select `main` for the current
+   line, or an [eligible maintenance branch](#patching-an-earlier-line).
+   Leave `dry_run` ticked. The build needs no approval or write permissions.
 2. Confirm the deployer matches the intended wallet. Review the addresses and
    changes. The `release-v<version>-dry-run` artifact has the assets under `dist/`.
-3. Run the workflow again with `dry_run` unticked. Copy the summary's commit
-   SHA into `commit` and its release candidate digest into `digest`.
+3. Run the workflow again from the same branch with `dry_run` unticked. Copy
+   the summary's commit SHA into `commit` and its candidate digest into `digest`.
 4. A `release` environment reviewer approves the publish job. It verifies the
    rebuilt assets and stamped source against the reviewed digest before
    pushing any tag. If the branch or candidate changed, review a new dry run.
@@ -190,14 +191,16 @@ If the candidate artifact has expired, the workflow cannot resume that run.
 
 ## Patching an earlier line
 
-Each release creates `releases/<major>.<minor>.x`, or moves it up to the
-release. Publish from `main` for now.
+Each published release creates `releases/<major>.<minor>.x` or fast-forwards
+it to the release commit.
 
-- Before publishing from a maintenance branch, protect it and explicitly
-  allow it in the `release` environment. Keep the workflow's branch pushes
-  compatible with those rules.
-- semantic-release allows a release from that branch only after `main` has
-  released a later line. Until then, release the patch from `main`.
+- Before releasing from a maintenance branch, protect its workflow changes
+  with a ruleset and explicitly allow that branch in the `release` environment.
+  Keep branch creation and the workflow's non-force updates compatible with
+  the rules. Do not allow an unprotected `releases/*` wildcard.
+- semantic-release allows a maintenance patch only after `main` publishes a
+  newer line. Patch the current line from `main`. The earlier line must
+  already have a pipeline release with a `deploy/v<version>` baseline.
 - A branch that has commits of its own is not moved by a release from `main`.
   The run warns; merge the release tag into the branch before releasing
   from it.
@@ -206,8 +209,9 @@ release. Publish from `main` for now.
 
 A repository administrator sets these once:
 
-- **Environment `release`** with required reviewers and self-review blocked,
-  limited to `main`. Administrators can bypass approval.
+- **Environment `release`** with required reviewers and self-review blocked.
+  Allow `main` and only protected maintenance branches approved for release or
+  deployment. Administrators can bypass approval.
 - **Repository variable `DEPLOYER_ADDRESS`**: the public address of the
   deployer. Release uses only this address. Keep `DEPLOYER_PRIVATE_KEY` in
   `release` for deployment, which must verify its signer against the release

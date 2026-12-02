@@ -37,7 +37,7 @@ Use the `Release` workflow. Do not build a parallel manual pipeline.
 ## Before anything
 
 1. Confirm the checkout is `eco/eco-routes`: `git remote get-url origin`.
-2. Record the branch and the full commit: `git rev-parse HEAD`. Publish on `main`; a maintenance branch only becomes eligible after it is protected and allowed in `release`.
+2. Record the branch and full commit (`git rev-parse HEAD`). Use `main` for the current line, or `releases/<major>.<minor>.x` for an older line only after it meets [the release requirements](../../RELEASE.md#patching-an-earlier-line).
 3. Read `RELEASE.md` at that commit.
 4. Fetch tags: `git fetch --tags origin`. List `git tag --list 'v*' 'deploy/v*'`.
 5. Read the commits since the last `v` tag. semantic-release computes the version from them: `fix:` gives a patch, `feat:` a minor, `BREAKING CHANGE` a major. Do not choose the version by hand.
@@ -55,7 +55,7 @@ Each release has two tags:
 
 `dry_run` defaults to ticked. Only the publish job has write or attestation permissions, and it waits for `release` environment approval. Neither job needs the deployer key.
 
-After authorization for this exact dispatch, set `WORKFLOW_REF` to the reviewed release branch:
+After authorization for this exact dispatch, set `WORKFLOW_REF` to the reviewed short branch name (`main` or `releases/<major>.<minor>.x`):
 
 ```bash
 gh workflow run release.yml --repo eco/eco-routes --ref "$WORKFLOW_REF" -f dry_run=true
@@ -143,16 +143,16 @@ Record the run URL and its commit. Do not publish by hand beside a running workf
 
 Set `VERSION` to the published version without `v`. Use a fresh `EVIDENCE_DIR`.
 
-| Check                                                    | Command                                                                                                                                                       | Expected                              |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| Both tags exist                                          | `git ls-remote origin "refs/tags/v${VERSION}" "refs/tags/deploy/v${VERSION}"`                                                                                 | Two lines                             |
-| Deploy tag is a child of the released commit             | `git rev-parse "deploy/v${VERSION}^" "v${VERSION}^{commit}"`                                                                                                  | Two equal hashes                      |
-| Release is published                                     | `gh release view "v${VERSION}" --repo eco/eco-routes --json tagName,isDraft,url,assets`                                                                       | `isDraft` is `false`                  |
-| Assets match their hashes                                | `gh release download "v${VERSION}" --repo eco/eco-routes --dir "$EVIDENCE_DIR/released"`, then `(cd "$EVIDENCE_DIR/released" && shasum -a 256 -c SHA256SUMS)` | Every file `OK`                       |
-| Manifest names the released commit                       | `jq -r .source.commit "$EVIDENCE_DIR/released/release-manifest.json"`                                                                                         | The hash of `v${VERSION}^{commit}`    |
-| Assets equal the reviewed dry run                        | `diff -r "$EVIDENCE_DIR/dry-run/dist" "$EVIDENCE_DIR/released"`                                                                                               | No output                             |
-| Each asset is attested by the release workflow on `main` | `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml --source-ref refs/heads/main`             | Verification succeeds for every asset |
-| Maintenance branch exists                                | `git ls-remote origin "refs/heads/releases/${VERSION%.*}.x"`                                                                                                  | One line                              |
+| Check                                                 | Command                                                                                                                                                       | Expected                              |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Both tags exist                                       | `git ls-remote origin "refs/tags/v${VERSION}" "refs/tags/deploy/v${VERSION}"`                                                                                 | Two lines                             |
+| Deploy tag is a child of the released commit          | `git rev-parse "deploy/v${VERSION}^" "v${VERSION}^{commit}"`                                                                                                  | Two equal hashes                      |
+| Release is published                                  | `gh release view "v${VERSION}" --repo eco/eco-routes --json tagName,isDraft,url,assets`                                                                       | `isDraft` is `false`                  |
+| Assets match their hashes                             | `gh release download "v${VERSION}" --repo eco/eco-routes --dir "$EVIDENCE_DIR/released"`, then `(cd "$EVIDENCE_DIR/released" && shasum -a 256 -c SHA256SUMS)` | Every file `OK`                       |
+| Manifest names the released commit                    | `jq -r .source.commit "$EVIDENCE_DIR/released/release-manifest.json"`                                                                                         | The hash of `v${VERSION}^{commit}`    |
+| Assets equal the reviewed dry run                     | `diff -r "$EVIDENCE_DIR/dry-run/dist" "$EVIDENCE_DIR/released"`                                                                                               | No output                             |
+| Each asset is attested on the reviewed release branch | `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml --source-ref "refs/heads/$WORKFLOW_REF"`  | Verification succeeds for every asset |
+| Maintenance branch exists                             | `git ls-remote origin "refs/heads/releases/${VERSION%.*}.x"`                                                                                                  | One line                              |
 
 The published asset set is in the table "What gets published" of `RELEASE.md`. Only the contracts named in `release/instances.json` are published.
 
@@ -218,7 +218,7 @@ existing version.
 
 For orphaned tags, expired artifacts, or `starter` draft assets, follow [When a run fails](../../RELEASE.md#when-a-run-fails).
 
-A release from `releases/<major>.<minor>.x` requires branch protection, environment access and a later release line on `main`. Until then, release the patch from `main`.
+A maintenance release requires branch protection, environment access, a previous pipeline release on that line, and a newer release line on `main`. Use `main` for patches to the current line.
 
 Get explicit authorization before retrying publication or changing any release, tag or branch by hand.
 

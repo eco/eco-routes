@@ -154,64 +154,78 @@ describe('release workflow', () => {
     }
   })
 
-  it('plans from main even when Git defaults to master', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-plan-'))
-    const git = (...args: string[]) =>
-      execFileSync('git', args, { cwd: root, stdio: 'ignore' })
-    try {
-      git('init', '-q', '-b', 'main')
-      fs.copyFileSync(
-        path.join(REPO_ROOT, '.releaserc.json'),
-        path.join(root, '.releaserc.json'),
-      )
-      git('add', '.releaserc.json')
-      git(
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.com',
-        'commit',
-        '-qm',
-        'chore: baseline',
-      )
-      git('tag', 'v2.12.0')
-      git(
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.com',
-        'commit',
-        '-qm',
-        'fix: release',
-        '--allow-empty',
-      )
-      git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-      const config = path.join(root, 'gitconfig')
-      const output = path.join(root, 'output')
-      fs.writeFileSync(config, '[init]\n\tdefaultBranch = master\n')
-      fs.mkdirSync(path.join(root, 'candidate'))
-      const plan = spawnSync(
-        process.execPath,
-        [path.join(REPO_ROOT, 'scripts/release/plan.mjs')],
-        {
-          cwd: root,
-          env: {
-            ...process.env,
-            GIT_CONFIG_GLOBAL: config,
-            GITHUB_REPOSITORY: 'eco/eco-routes',
-            GITHUB_REF: 'refs/heads/main',
-            GITHUB_OUTPUT: output,
-            RUNNER_TEMP: root,
+  it.each(['main', 'releases/2.12.x'])(
+    'plans a patch from %s even when Git defaults to master',
+    (branch) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-plan-'))
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+      try {
+        git('init', '-q', '-b', 'main')
+        fs.copyFileSync(
+          path.join(REPO_ROOT, '.releaserc.json'),
+          path.join(root, '.releaserc.json'),
+        )
+        git('add', '.releaserc.json')
+        git(
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.com',
+          'commit',
+          '-qm',
+          'chore: baseline',
+        )
+        git('tag', 'v2.12.0')
+        const commit = (message: string) =>
+          git(
+            '-c',
+            'user.name=Test',
+            '-c',
+            'user.email=test@example.com',
+            'commit',
+            '-qm',
+            message,
+            '--allow-empty',
+          )
+        if (branch !== 'main') {
+          git('branch', branch)
+          commit('feat: next release line')
+          git('tag', 'v2.13.0')
+          git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+          git('switch', '-q', branch)
+        }
+        commit('fix: release')
+        git('update-ref', `refs/remotes/origin/${branch}`, 'HEAD')
+        const config = path.join(root, 'gitconfig')
+        const output = path.join(root, 'output')
+        fs.writeFileSync(config, '[init]\n\tdefaultBranch = master\n')
+        fs.mkdirSync(path.join(root, 'candidate'))
+        const plan = spawnSync(
+          process.execPath,
+          [path.join(REPO_ROOT, 'scripts/release/plan.mjs')],
+          {
+            cwd: root,
+            env: {
+              ...process.env,
+              GIT_CONFIG_GLOBAL: config,
+              GITHUB_REPOSITORY: 'eco/eco-routes',
+              GITHUB_REF: `refs/heads/${branch}`,
+              GITHUB_OUTPUT: output,
+              RUNNER_TEMP: root,
+            },
+            encoding: 'utf8',
           },
-          encoding: 'utf8',
-        },
-      )
-      if (plan.status !== 0) throw new Error(`${plan.stdout}\n${plan.stderr}`)
-      expect(fs.readFileSync(output, 'utf8')).toContain('version=2.12.1')
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true })
-    }
-  })
+        )
+        if (plan.status !== 0) throw new Error(`${plan.stdout}\n${plan.stderr}`)
+        expect(fs.readFileSync(output, 'utf8')).toBe(
+          'version=2.12.1\nprevious=2.12.0\n',
+        )
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it.each(['absent', 'partial', 'published', 'conflict', 'untagged'])(
     'resumes publication with a %s release without replacing assets',
