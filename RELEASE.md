@@ -28,16 +28,16 @@ next version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major).
 
 ## What a release run does
 
-| Step       | What happens                                                                                                                                     | Dry run           |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
-| Version    | semantic-release computes the next version from the commits since the last tag                                                                   | Same              |
-| Deployer   | A job of its own derives the deployer's address from the secret `PRIVATE_KEY`. It runs no code of this repository, and no other job uses the key | Same              |
-| Build      | `yarn release:build` compiles the contracts, writes each contract's version, fixes every address and writes every asset into `dist/`             | Same              |
-| Deploy tag | A commit with the stamped contracts and `release/addresses.json` is tagged `deploy/v<version>` and pushed                                        | Built, not pushed |
-| Attest     | Each asset gets a GitHub build attestation                                                                                                       | Skipped           |
-| Draft      | semantic-release tags `v<version>` and creates a draft GitHub release with the assets                                                            | Skipped           |
-| Publish    | The draft's assets are compared byte for byte with `dist/`, then the release is published                                                        | Skipped           |
-| Branch     | `releases/<major>.<minor>.x` is created at the release, or moved up to it                                                                        | Skipped           |
+| Step       | What happens                                                                                                                                       | Dry run           |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| Version    | semantic-release computes the next version from the commits since the last tag                                                                     | Same              |
+| Deployer   | A job of its own derives the deployer's address from `DEPLOYER_PRIVATE_KEY`. It runs no code of this repository, and no other job can read the key | Same              |
+| Build      | `yarn release:build` compiles the contracts, writes each contract's version, fixes every address and writes every asset into `dist/`               | Same              |
+| Deploy tag | A commit with the stamped contracts and `release/addresses.json` is tagged `deploy/v<version>` and pushed                                          | Built, not pushed |
+| Attest     | Each asset gets a GitHub build attestation                                                                                                         | Skipped           |
+| Draft      | semantic-release tags `v<version>` and creates a draft GitHub release with the assets                                                              | Skipped           |
+| Publish    | The draft's assets are compared byte for byte with `dist/`, then the release is published                                                          | Skipped           |
+| Branch     | `releases/<major>.<minor>.x` is created at the release, or moved up to it                                                                          | Skipped           |
 
 `main` is never changed. The stamped source reaches git only through the
 `deploy/v<version>` tag, whose parent is the released commit.
@@ -65,7 +65,7 @@ An instance keeps its address when none of these changed:
 | Its release arguments                       | `args` in [`release/instances.json`](release/instances.json), as written: `"200000"` and `200000` are two different arguments                                                         |
 | The addresses of the instances it refers to | For example the Portal that a prover is bound to                                                                                                                                      |
 | Its salt                                    | [`release/salts.json`](release/salts.json)                                                                                                                                            |
-| The deployer                                | The address of the repository secret `PRIVATE_KEY`                                                                                                                                    |
+| The deployer                                | The address of `DEPLOYER_PRIVATE_KEY` in the `release` environment                                                                                                                    |
 
 Changed bytes always give a new address. Unchanged bytes keep the address
 except in three cases, which the run summary and `addresses.json` list under
@@ -195,14 +195,11 @@ continues from that line's last deploy tag.
 A repository administrator sets these once:
 
 - **Environment `release`** with required reviewers, limited to `main` and
-  `releases/**`. The release's first job runs in it, so its approval starts
-  every run.
-- **Repository secret `PRIVATE_KEY`**: the key of the one account that deploys
-  every instance. A release reads it only to derive that account's address;
-  the deployment signs with it. Replacing the key moves every address in the
-  next release. It is a repository secret, so a workflow on any branch can
-  read it: keep write access to this repository narrow, and keep no branch
-  whose workflows use it.
+  `releases/**`. Its secret `DEPLOYER_PRIVATE_KEY` is the key of the one
+  account that deploys every instance. The release's first job reads it only
+  to derive that account's address, and its approval starts the run; the
+  deployment signs with it. Replacing the key moves every address in the next
+  release.
 - **Tag ruleset** that forbids updating or deleting `v*` and `deploy/*`.
 - **Immutable releases**, so a published asset cannot be replaced.
 

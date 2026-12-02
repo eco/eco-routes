@@ -47,7 +47,7 @@ Instead: stop, tell the human in plain language that this is a security fix and 
   release-time constructor arguments) and `release/salts.json`
   (one number per instance) decide addresses together with the compiled
   bytes and the deployer. The workflow derives the deployer's address from
-  the repository secret `PRIVATE_KEY`; it is in
+  the `DEPLOYER_PRIVATE_KEY` secret of the `release` environment; it is in
   no file. A change to a contract, to `foundry.toml`, to a Solidity dependency
   in `yarn.lock`, or to either file can move addresses in the next release;
   the `Address impact` check on a pull request shows which.

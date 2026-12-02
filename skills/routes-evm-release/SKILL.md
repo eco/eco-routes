@@ -27,7 +27,7 @@ Invoking this skill grants no authority. Each of these actions needs explicit hu
 - Deleting a tag or a draft release.
 - Changing a repository setting.
 
-A dry run publishes nothing, but it is still a workflow dispatch in the `release` environment, and it reads the deployer key. Dispatch one only when the user asked for it. A request to prepare, inspect or explain authorizes read-only work only.
+A dry run publishes nothing, but it is still a workflow dispatch in the `release` environment, which holds the deployer key. Dispatch one only when the user asked for it. A request to prepare, inspect or explain authorizes read-only work only.
 
 An authorization covers the named repository, branch and version. Do not ask again when it already covers the exact action. Do not extend it to another action.
 
@@ -52,7 +52,7 @@ Each release has two tags:
 
 ## Dry run
 
-The workflow is started by a person. `dry_run` defaults to ticked. Its first job, `deployer`, is in the `release` environment: a reviewer approves it in every run, including a dry run, and only that job uses the deployer key. Runs share the concurrency group `release` and do not cancel each other.
+The workflow is started by a person. `dry_run` defaults to ticked. Its first job, `deployer`, is in the `release` environment: a reviewer approves it in every run, including a dry run, and only that job can read the deployer key. Runs share the concurrency group `release` and do not cancel each other.
 
 After authorization for this exact dispatch, set `WORKFLOW_REF` to the reviewed release branch:
 
@@ -96,12 +96,12 @@ Check these in the artifact:
 
 Changed bytes always give a new address. The summary shows `moved (its code changed)` for that case. A contract whose change was reverted also counts as changed: it gets this release's version, so its bytes differ from the earlier ones. An instance whose bytes did not change moves only for a listed exception:
 
-| Rule         | Cause                                           | Example                                           |
-| ------------ | ----------------------------------------------- | ------------------------------------------------- |
-| E1           | An instance it refers to moved                  | The Portal changed, so every prover moves         |
-| E2           | A release argument changed                      | An aggregator's members changed                   |
-| E3           | Its salt was raised                             | A deployed prover needs another Solana program id |
-| `derivation` | The deployer, the factory or the prefix changed | The repository secret `PRIVATE_KEY` was replaced  |
+| Rule         | Cause                                           | Example                                                          |
+| ------------ | ----------------------------------------------- | ---------------------------------------------------------------- |
+| E1           | An instance it refers to moved                  | The Portal changed, so every prover moves                        |
+| E2           | A release argument changed                      | An aggregator's members changed                                  |
+| E3           | Its salt was raised                             | A deployed prover needs another Solana program id                |
+| `derivation` | The deployer, the factory or the prefix changed | `DEPLOYER_PRIVATE_KEY` in the `release` environment was replaced |
 
 Each exception names the `instance`, the `chain` when it applies to one chain, the `rule` and the `cause`. Use these entries to explain why an address moved. Do not guess a cause that the file does not list.
 
@@ -125,7 +125,7 @@ A real run does these steps in order:
 
 | Step       | What happens                                                                                                                                                      |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Deployer   | A job of its own derives the deployer's address from the secret `PRIVATE_KEY`. It runs no code of this repository                                                 |
+| Deployer   | A job of its own derives the deployer's address from `DEPLOYER_PRIVATE_KEY`. It runs no code of this repository                                                   |
 | Version    | semantic-release computes the next version                                                                                                                        |
 | Preflight  | Checks the Foundry version, that the branch is at `commit`, that the last release is `v2.12.0` or later, and that `v<version>` does not exist outside this branch |
 | Build      | `yarn release:build` stamps the contracts, fixes every address and writes every asset into `dist/`                                                                |
@@ -184,7 +184,7 @@ Rules:
 - A number above 2^53, such as a CCIP chain selector, is written as a string. The build refuses it as a JSON number, which would be rounded.
 - An argument is part of the address as written: `"200000"` and `200000` are two different arguments.
 - `deployArgs` are not part of the address.
-- The deployer is in neither file. The workflow derives its address from the repository secret `PRIVATE_KEY`. Replacing that key moves every address.
+- The deployer is in neither file. The workflow derives its address from the `DEPLOYER_PRIVATE_KEY` secret of the `release` environment. Replacing that key moves every address.
 - `release/salts.json` lists every instance in `release/instances.json` with its number, including those at 0. It lists no other instance.
 - Raising a number gives that instance a new address on every chain in the next release.
 - A number is never lowered. The build fails on a lower number.
@@ -240,7 +240,7 @@ Errors that stop a run before it publishes anything:
 - Push, move or delete a `v*` or `deploy/*` tag on its own decision.
 - Delete a draft or a release, or replace a published asset, on its own decision.
 - Change repository settings, the `release` environment, the tag ruleset or immutable releases.
-- Read, print, copy or replace the secret `PRIVATE_KEY`, add a workflow that uses it, or ask for it. A local build takes the public address from a release's `release-manifest.json`.
+- Read, print, copy or replace `DEPLOYER_PRIVATE_KEY`, or ask for it. A local build takes the public address from a release's `release-manifest.json`.
 - Choose a version by hand, add a synthetic tag, or edit a version literal in a contract.
 - Lower a salt, or add a per-chain entry for a contract that must have one address everywhere.
 - Commit the stamped contracts or `release/addresses.json` to `main`.
