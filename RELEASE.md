@@ -1,72 +1,206 @@
 # Releasing eco-routes
 
-Releases are automated but **gated by an approved pull request** — there are no
-direct pushes to `main` (the org branch-protection ruleset forbids them). Each
-release is a normal PR a human approves and squash-merges.
+A release is published by the `Release` workflow
+([`.github/workflows/release.yml`](.github/workflows/release.yml)), which a
+person starts. Nothing is released on a push to `main`.
 
-## How a release happens
+A release fixes three things for every contract it contains: its bytecode, its
+version, and its address on every chain. It deploys nothing.
 
-1. On every push to `main`, `.github/workflows/release-pr.yaml`:
+## How to release
 
-   - computes the next version from the conventional commits since the last
-     tag (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major),
-   - rewrites `version()` in the contracts and bumps `package.json`
-     (`scripts/release/update-versions.ts`),
-   - regenerates `CHANGELOG.md`,
-   - force-pushes an **auto-refreshing** PR from the fixed branch
-     `autorelease/next`, titled `chore(release): x.y.z`.
+1. Open **Actions → Release → Run workflow** on `main`. Leave `dry_run`
+   ticked. A reviewer of the `release` environment approves the run.
+2. Read the run summary: the version, each instance's address, and what moved
+   since the previous release and why. The assets are attached to the run as
+   `release-v<version>-dry-run`.
+3. Run the workflow again with `dry_run` unticked.
 
-   While that PR is open, new commits to `main` refresh its version and notes.
-
-2. A human reviews, approves, and **squash-merges** the release PR. Required
-   CI checks run against the rewritten source before merge.
-
-3. `.github/workflows/release-tag.yaml` detects the merged release commit on
-   `main`, tags `vx.y.z`, and publishes the GitHub release (PR body as notes,
-   `CHANGELOG.md` as fallback).
+A dry run publishes nothing: no tag, no release, no branch. Its version and
+addresses are exactly what a real run from the same commit publishes.
 
 PR titles must follow the conventional-commit format (enforced by
-`.github/workflows/pr-title-check.yml`), because the squash-merge commit is
-what the release flow analyzes and detects.
+`.github/workflows/pr-title-check.yml`): the squash-merge commits decide the
+next version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major).
+
+## What a release run does
+
+| Step       | What happens                                                                                                                         | Dry run           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
+| Version    | semantic-release computes the next version from the commits since the last tag                                                       | Same              |
+| Build      | `yarn release:build` compiles the contracts, writes each contract's version, fixes every address and writes every asset into `dist/` | Same              |
+| Deploy tag | A commit with the stamped contracts and `release/addresses.json` is tagged `deploy/v<version>` and pushed                            | Built, not pushed |
+| Attest     | Each asset gets a GitHub build attestation                                                                                           | Skipped           |
+| Draft      | semantic-release tags `v<version>` and creates a draft GitHub release with the assets                                                | Skipped           |
+| Publish    | The draft's assets are compared byte for byte with `dist/`, then the release is published                                            | Skipped           |
+| Branch     | `releases/<major>.<minor>.x` is created from the tag if it does not exist                                                            | Skipped           |
+
+`main` is never changed. The stamped source reaches git only through the
+`deploy/v<version>` tag, whose parent is the released commit.
+
+## Versions
+
+- Every released contract returns its own version from `version()`. On `main`
+  it is the placeholder `0.0.0`.
+- A release writes its version into the contracts whose compiled bytes changed
+  since the previous release, and into new contracts. Every other contract
+  gets the version it already had.
+- So `version()` is the release in which that contract's code last changed,
+  not the latest release.
+
+## Addresses
+
+Every instance has one address on every chain, starting with `0xEC0`. It is
+fixed by the release, before anything is deployed.
+
+An instance keeps its address when none of these changed:
+
+| Input                                                       | Where it comes from                                                                             |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| The contract's bytes, compiled with the placeholder version | `contracts/`, the compiler settings in `foundry.toml`, the Solidity dependencies in `yarn.lock` |
+| Its release arguments                                       | `args` in [`release/instances.json`](release/instances.json)                                    |
+| The addresses of the instances it refers to                 | For example the Portal that a prover is bound to                                                |
+| Its salt                                                    | [`release/salts.json`](release/salts.json)                                                      |
+| The deployer                                                | `deployer` in `release/instances.json`                                                          |
+
+Changed bytes always give a new address. Unchanged bytes keep the address
+except in three cases, which the run summary and `addresses.json` list under
+`exceptions`:
+
+|     | Case                           | Example                                           |
+| --- | ------------------------------ | ------------------------------------------------- |
+| E1  | An instance it refers to moved | The Portal changed, so every prover moves         |
+| E2  | A release argument changed     | An aggregator's members changed                   |
+| E3  | Its salt was raised            | A deployed prover needs another Solana program id |
+
+Addresses come from [CreateX](https://github.com/pcaversaccio/createx)
+(`0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed`), called by the deployer:
+
+- `create2` for an instance whose constructor input is the same on every
+  chain. The address commits to the code.
+- `create3` for an instance that takes a per-chain parameter or names its own
+  address. The address does not depend on the code.
+
+The salt contains a counter. The build takes the lowest counter whose address
+starts with `0xEC0`, so anyone can recompute it.
+
+## Changing what a release contains
+
+Both files are read at release time. A change to either takes effect in the
+next release.
+
+### `release/instances.json`
+
+| Field                              | Meaning                                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `deployer`                         | The one account that deploys every instance. Changing it moves every address                                             |
+| `interfaces`                       | Interfaces whose ABI is published for integrators                                                                        |
+| `production.<Instance>.contract`   | `<source path>:<contract name>`                                                                                          |
+| `production.<Instance>.args`       | Constructor arguments fixed by the release, by parameter name                                                            |
+| `production.<Instance>.deployArgs` | Constructor parameters that a deployment supplies per chain, such as a bridge endpoint. They are not part of the address |
+| `production.<Instance>.chains`     | Arguments that replace `args` entries on one chain                                                                       |
+
+Every constructor parameter must be in exactly one of `args` and `deployArgs`.
+In an argument:
+
+| Written                         | Means                                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `@Name`                         | The address of another instance                                                                                    |
+| `@self`                         | The instance's own address                                                                                         |
+| `$name`                         | A value only a deployment knows, such as a Solana program id                                                       |
+| `{ "$withoutOwnChain": [...] }` | The list without the entry whose `chainId` is the chain deployed to. A strict domain table lists every other chain |
+
+### `release/salts.json`
+
+Every instance is listed with its number, including those at 0. Raising a
+number gives that instance a new address on every chain in the next release.
+A number is never lowered.
+
+### One chain only
+
+`AggregatorProver`, `IntentChainer` and `LocalProver` may differ on one chain:
+through a number under `chains` in `release/salts.json`, or through arguments
+under `chains` in `release/instances.json`. `addresses.json` then lists that
+chain separately.
+
+Every other contract must have one address everywhere, and the build refuses a
+per-chain entry for it. A bridge prover whitelists its own address as its peer
+on the other chains, and every prover is bound to the Portal. To fix one of
+those on one chain, raise its salt: it moves on every chain.
+
+## What gets published
+
+| Asset                                 | Content                                                                                                                            |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `release-manifest.json`               | Version, released commit, deploy tag, toolchain, compiler settings, deployer, factory, and the hash of every other asset           |
+| `addresses.json`                      | Every instance's address, salt, version and the inputs of its address; `exceptions`                                                |
+| `<Contract>.artifact.json`            | ABI, creation and runtime bytecode, immutable references, storage layout                                                           |
+| `<Contract>.abi.json`                 | ABI alone. Also published for the interfaces listed in `release/instances.json`                                                    |
+| `<Contract>.standard-json-input.json` | The compiler input an explorer needs to verify the contract. The build compiles it with solc alone and requires the released bytes |
+| `instances.json`, `salts.json`        | The two files as released                                                                                                          |
+| `SHA256SUMS`                          | The hash of every other asset                                                                                                      |
+
+Only the contracts named in `release/instances.json` are published.
+
+## Reproducing a release
+
+Run **Actions → Reproduce release** with the release tag. It builds the
+release again from the released commit and requires every published asset, and
+the source at `deploy/v<version>`, to be byte for byte what the build
+produces.
+
+Locally, from the released commit:
+
+```bash
+git show deploy/v<previous>:release/addresses.json > /tmp/previous.json   # skip for the first pipeline release
+yarn release:build --version <version> --commit "$(git rev-parse HEAD)" --previous /tmp/previous.json
+```
+
+The build stamps the working tree. `git checkout -- contracts && rm -r release/addresses.json dist` undoes it.
+
+## When a run fails
+
+| Failed                                                     | State left                    | What to do                                                                                                               |
+| ---------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Before the deploy tag is pushed                            | Nothing                       | Run again                                                                                                                |
+| After the deploy tag, before `v<version>` exists           | `deploy/v<version>`           | Run again from the same commit. The run requires the existing tag to hold the same source on the same parent             |
+| After `v<version>` exists, before the release is published | Both tags and a draft release | The version is used up. Delete the draft. The next release takes the next version and continues from `deploy/v<version>` |
+| Creating the maintenance branch                            | A published release           | Create `releases/<major>.<minor>.x` from the tag by hand                                                                 |
+
+A run never overwrites a tag or a release. If `main` moved after a deploy tag
+was pushed and the computed version is the same, the run fails on the tag's
+parent; an administrator removes that deploy tag.
+
+## Patching an earlier line
+
+Each release creates `releases/<major>.<minor>.x` if it does not exist. Merge a
+fix into that branch and run `Release` on it: the release continues from that
+line's last deploy tag.
 
 ## One-time setup
 
-- **GitHub App** — the release PR is authored with a GitHub App token
-  (`RELEASE_BOT_APP_ID` / `RELEASE_BOT_PRIVATE_KEY` repo secrets) so that CI
-  triggers on it; the default `GITHUB_TOKEN` cannot trigger workflows on its
-  own PRs. The App needs only **Contents** and **Pull requests** read/write on
-  this repository. It is **not** a branch-protection bypass.
-- **Merge setting** — the repository's squash-merge commit message must default
-  to the pull request title (Settings → General → Pull Requests), so the merged
-  commit keeps the `chore(release): x.y.z` subject the tagging workflow detects.
+A repository administrator sets these once:
 
-## Recovery
+- **Environment `release`** with required reviewers, limited to `main` and
+  `releases/**`. It holds no secret.
+- **Tag ruleset** that forbids updating or deleting `v*` and `deploy/*`.
+- **Immutable releases**, so a published asset cannot be replaced.
 
-If a squash title is ever edited so the tagging workflow misses it, run
-`.github/workflows/release-tag.yaml` manually via **workflow_dispatch** with the
-version (`x.y.z`) as input. It locates the release commit by message and tags
-it.
+## Not part of a release
 
-## Notes and constraints
+- **Deployment.** A release deploys nothing. `scripts/Deploy.s.sol` remains
+  for local use; what it deploys does not land at a release's addresses.
+- **npm.** `@eco-foundation/routes-ts` is published by hand from the release
+  assets.
 
-- **Baseline guard** — `release-pr.yaml` refuses to compute a version unless a
-  stable tag `>= v2.8.17` is reachable from `main`. This prevents computing the
-  next version from the legacy v1.x tag line.
-- **Bytecode impact** — each deployed contract defines its own `version()`
-  (there is no shared base), and a release rewrites the literal in all of
-  them, so every release changes contract bytecode and therefore the CREATE2
-  deterministic deployment addresses of subsequent deployments. A contract
-  that reports `0.0.0` was built from source no release has stamped yet.
-- **New root `SALT` for every release with a new Portal** — the Portal is
-  CREATE2, so its address follows its bytecode and moves with every release,
-  but each prover's CREATE3 address depends only on the deployer and `SALT`.
-  Deploying a new release with an unchanged `SALT` lands every prover on the
-  previous release's address, where a prover bound to the old Portal already
-  lives. `Deploy.s.sol` now fails before broadcast in that case (the existing
-  prover's `PORTAL()` must equal the new Portal and its `provenIntents` must
-  return a well-formed two-word `ProofData`); the fix is a new root `SALT`, not
-  an override. A re-run of the same release with the same `SALT` still passes.
-- **Never cross prover generations (burn risk)** — the proven-cancellation
+### Manual deployments with `scripts/Deploy.s.sol`
+
+- **New root `SALT` for every Portal.** That script derives each prover's
+  CREATE3 address from the deployer and `SALT` alone. With an unchanged `SALT`
+  every prover lands on the previous address, where a prover bound to the old
+  Portal already lives. The script fails before broadcast in that case; the
+  fix is a new root `SALT`, not an override.
+- **Never cross prover generations (burn risk).** The proven-cancellation
   sentinel `CANCELLED` (the low 20 bytes of
   `keccak256("eco.portal.intent.cancelled")`,
   `0xe685056aEc77686A83E2a6bDf37c6f71dD2fdB5f`) is deliberately a valid EVM
@@ -74,17 +208,7 @@ it.
   SVM, records it as an ordinary claimant, and that release's permissionless
   `withdraw` would pay the reward to the sentinel address, where no key can
   reach it. A new-generation destination prover must therefore never be able
-  to message an old-generation source prover: every release uses a new root
-  `SALT` (the reuse guard above cannot catch a stale `SALT` on a chain with no
-  provers yet), and prover whitelists are wired generation to generation,
-  never across.
-- **Out of scope** — contract deployment and npm publishing are deliberately
-  NOT part of the release flow; they are separate, explicit steps.
-
-### Patching a previous major
-
-Releases bump off `main`, so once a major lands there is no branch to patch the
-previous major in production. When `main` bumps to a new major (e.g.
-`v2.x → v3.x`), cut a `release-v2.x` branch from the last `v2.x` tag so
-production fixes can be cherry-picked and released there while `main` carries
-the latest line.
+  to message an old-generation source prover: prover whitelists are wired
+  generation to generation, never across. In a release this follows from the
+  address rules: a new Portal moves every prover, and each prover whitelists
+  only its own address and its Solana peer.

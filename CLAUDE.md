@@ -36,13 +36,21 @@ Instead: stop, tell the human in plain language that this is a security fix and 
 
 ### Releases
 
-- Releases flow through an auto-refreshing release PR (`autorelease/next`
-  branch, title `chore(release): x.y.z`) created by
-  `.github/workflows/release-pr.yaml` on each push to `main`. A human
-  approves and squash-merges it; `.github/workflows/release-tag.yaml` then
-  tags `vx.y.z` and publishes the GitHub release. No direct pushes to
-  `main`; no deploys; no npm publish. PR titles must be conventional
-  commits (enforced in CI). Details: [`RELEASE.md`](./RELEASE.md).
+- A release is published by the manually started `Release` workflow
+  (`.github/workflows/release.yml`); nothing is released on a push to `main`.
+  It defaults to a dry run. `yarn release:build` (`scripts/release/`) writes
+  each changed contract's version, fixes every address for every chain and
+  builds the assets; the stamped source is tagged `deploy/v<version>` and
+  `main` is never changed. No deploys; no npm publish. PR titles must be
+  conventional commits (enforced in CI). Details: [`RELEASE.md`](./RELEASE.md).
+- `release/instances.json` (which contracts a release contains, their
+  release-time constructor arguments, the deployer) and `release/salts.json`
+  (one number per instance) decide addresses together with the compiled
+  bytes. A change to a contract, to `foundry.toml`, to a Solidity dependency
+  in `yarn.lock`, or to either file can move addresses in the next release;
+  the `Address impact` check on a pull request shows which.
+- Never commit a real version into a contract: `main` carries `0.0.0`, and
+  the release build refuses stamped source.
 
 ## Architecture Overview
 
@@ -61,7 +69,7 @@ Portal (Main Contract)
 └── ISemver (version(), defined in Portal itself)
 ```
 
-Every deployed contract (`Portal`, `PortalTron`, `IntentChainer` and each prover) defines its own `version()`; there is no shared `Semver` base. Keep it that way: a `version()` in a shared base changes the bytecode of every contract that inherits it. The one exception is `LocalProverTron`, which inherits `LocalProver`'s. The list is `VERSIONED_CONTRACTS` in `scripts/release/update-versions.ts`; the release hook refuses to continue unless it rewrote every one, and `scripts/release/tests/contract-versions.spec.ts` fails if `version()` is defined anywhere else.
+Every deployed contract (`Portal`, `PortalTron`, `IntentChainer` and each prover) defines its own `version()`; there is no shared `Semver` base. Keep it that way: a `version()` in a shared base changes the bytecode of every contract that inherits it. The one exception is `LocalProverTron`, which inherits `LocalProver`'s. The list is `VERSIONED_CONTRACTS` in `scripts/release/versions.ts`, and `scripts/release/tests/contract-versions.spec.ts` fails if `version()` is defined anywhere else. A release stamps the contracts named in `release/instances.json`; `PortalTron` is not released and stays at `0.0.0`.
 
 **Portal** serves as a unified entry point combining source chain (intent creation/funding) and destination chain (fulfillment) functionality in a single contract.
 
