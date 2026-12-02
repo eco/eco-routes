@@ -23,6 +23,7 @@ A release fixes three things for every contract it contains: its bytecode, its v
 Invoking this skill grants no authority. Each of these actions needs explicit human authorization in the current conversation:
 
 - Dispatching `release.yml` with `dry_run` unticked.
+- Re-running a failed publishing job.
 - Pushing a tag.
 - Deleting a tag or a draft release.
 - Changing a repository setting.
@@ -111,7 +112,7 @@ Report every moved address and its cause to the user before publishing. A moved 
 
 Publish only after these hold:
 
-- The dry run came from the same commit of the same branch. Set `REVIEWED_SHA` and `REVIEWED_DIGEST` from its summary.
+- The dry run came from the same commit of the same branch. Set `REVIEWED_SHA` from its summary. Recompute and compare `REVIEWED_DIGEST` from the downloaded artifact as described in [Release evidence](references/release-evidence.md#release-and-assets).
 - The user reviewed the version, the addresses and every move.
 - The user authorized publication of that version from that branch in this conversation.
 
@@ -132,8 +133,8 @@ A real run does these steps in order:
 | Approval   | A reviewer approves the `release` publish job; it checks the digest and the remote SHA                                                |
 | Deploy tag | Pushes `deploy/v<version>`                                                                                                            |
 | Attest     | Each asset gets a GitHub build attestation                                                                                            |
-| Draft      | The publish job tags `v<version>` and creates a draft release with the assets                                                         |
-| Publish    | Compares the draft's assets byte for byte with `dist/`, then publishes the release                                                    |
+| Draft      | The publish job verifies or creates `v<version>` and uploads any missing draft assets                                                 |
+| Publish    | Compares every uploaded asset with `dist/`. Publishes the draft or leaves a matching published release unchanged                      |
 | Branch     | Creates `releases/<major>.<minor>.x` at the release, or moves it up to the release. Warns and leaves a branch with commits of its own |
 
 Record the run URL and its commit. Do not publish by hand beside a running workflow. Workflow success alone is not proof of the release. Do the checks below.
@@ -142,16 +143,16 @@ Record the run URL and its commit. Do not publish by hand beside a running workf
 
 Set `VERSION` to the published version without `v`. Use a fresh `EVIDENCE_DIR`.
 
-| Check                                          | Command                                                                                                                                                       | Expected                              |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| Both tags exist                                | `git ls-remote origin "refs/tags/v${VERSION}" "refs/tags/deploy/v${VERSION}"`                                                                                 | Two lines                             |
-| Deploy tag is a child of the released commit   | `git rev-parse "deploy/v${VERSION}^" "v${VERSION}^{commit}"`                                                                                                  | Two equal hashes                      |
-| Release is published                           | `gh release view "v${VERSION}" --repo eco/eco-routes --json tagName,isDraft,url,assets`                                                                       | `isDraft` is `false`                  |
-| Assets match their hashes                      | `gh release download "v${VERSION}" --repo eco/eco-routes --dir "$EVIDENCE_DIR/released"`, then `(cd "$EVIDENCE_DIR/released" && shasum -a 256 -c SHA256SUMS)` | Every file `OK`                       |
-| Manifest names the released commit             | `jq -r .source.commit "$EVIDENCE_DIR/released/release-manifest.json"`                                                                                         | The hash of `v${VERSION}^{commit}`    |
-| Assets equal the reviewed dry run              | `diff -r "$EVIDENCE_DIR/dry-run" "$EVIDENCE_DIR/released"`                                                                                                    | No output                             |
-| Each asset is attested by the release workflow | `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml`                                          | Verification succeeds for every asset |
-| Maintenance branch exists                      | `git ls-remote origin "refs/heads/releases/${VERSION%.*}.x"`                                                                                                  | One line                              |
+| Check                                                    | Command                                                                                                                                                       | Expected                              |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Both tags exist                                          | `git ls-remote origin "refs/tags/v${VERSION}" "refs/tags/deploy/v${VERSION}"`                                                                                 | Two lines                             |
+| Deploy tag is a child of the released commit             | `git rev-parse "deploy/v${VERSION}^" "v${VERSION}^{commit}"`                                                                                                  | Two equal hashes                      |
+| Release is published                                     | `gh release view "v${VERSION}" --repo eco/eco-routes --json tagName,isDraft,url,assets`                                                                       | `isDraft` is `false`                  |
+| Assets match their hashes                                | `gh release download "v${VERSION}" --repo eco/eco-routes --dir "$EVIDENCE_DIR/released"`, then `(cd "$EVIDENCE_DIR/released" && shasum -a 256 -c SHA256SUMS)` | Every file `OK`                       |
+| Manifest names the released commit                       | `jq -r .source.commit "$EVIDENCE_DIR/released/release-manifest.json"`                                                                                         | The hash of `v${VERSION}^{commit}`    |
+| Assets equal the reviewed dry run                        | `diff -r "$EVIDENCE_DIR/dry-run/dist" "$EVIDENCE_DIR/released"`                                                                                               | No output                             |
+| Each asset is attested by the release workflow on `main` | `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml --source-ref refs/heads/main`             | Verification succeeds for every asset |
+| Maintenance branch exists                                | `git ls-remote origin "refs/heads/releases/${VERSION%.*}.x"`                                                                                                  | One line                              |
 
 The published asset set is in the table "What gets published" of `RELEASE.md`. Only the contracts named in `release/instances.json` are published.
 
@@ -207,20 +208,17 @@ Edit these files only when the user asked for the change. State which addresses 
 
 ## Failure recovery
 
-First find what state the failed run left. Check the tags, the releases and the branch with the read-only commands in "After publishing".
-
-| Failed                                                     | State left                  | What to do                                                                                                                                                                              |
-| ---------------------------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Before the deploy tag is pushed                            | Nothing                     | Run again                                                                                                                                                                               |
-| After the deploy tag, before `v<version>` exists           | `deploy/v<version>`         | Run again from the same commit. The run requires the existing tag to hold the same source on the same parent                                                                            |
-| After `v<version>` exists, before the release is published | Both tags; possibly a draft | The version is used up. Delete the draft if present. The next release takes the next version and continues from `deploy/v<version>`. Its summary compares with that unpublished version |
-| Updating the maintenance branch                            | A published release         | Create `releases/<major>.<minor>.x` from the tag by hand, or merge the tag into it                                                                                                      |
-
-A run never overwrites a tag or a release. If a deploy tag was pushed and the branch has moved since, the computed version is the same but the tag's parent is not. An administrator removes that deploy tag.
+Check the tags, release and branch with the read-only commands in "After publishing".
+Use **Re-run failed jobs** on the original run to reuse the reviewed candidate.
+The workflow checks existing tags and assets, fills missing draft assets, and
+retries the maintenance branch update if the release is already published.
+It never overwrites a conflicting tag or asset. Stop on a conflict or if the
+candidate artifact has expired. Do not dispatch a fresh release to resume an
+existing version.
 
 A release from `releases/<major>.<minor>.x` requires branch protection, environment access and a later release line on `main`. Until then, release the patch from `main`.
 
-Every recovery write needs its own authorization: a new dispatch with `dry_run` unticked, deleting a draft, pushing a branch, removing a tag. Propose the action from the table and wait.
+Get explicit authorization before retrying publication or changing any release, tag or branch by hand.
 
 Errors that stop a run before it publishes anything:
 

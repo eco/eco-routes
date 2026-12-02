@@ -33,17 +33,18 @@ Set `VERSION` to the version without `v`. Use a fresh `EVIDENCE_DIR`. Every comm
 
 ### Release and assets
 
-| Command                                                                                                  | What it proves                                                                                                      |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `gh release view "v${VERSION}" --repo eco/eco-routes --json tagName,isDraft,url,assets`                  | The release exists and is published, not a draft. It lists the asset names                                          |
-| `gh release download "v${VERSION}" --repo eco/eco-routes --dir "$EVIDENCE_DIR/released"`                 | Gives a local copy for the checks below. A local copy is not publication                                            |
-| `(cd "$EVIDENCE_DIR/released" && shasum -a 256 -c SHA256SUMS)`                                           | Every asset listed in `SHA256SUMS` has the listed hash                                                              |
-| `ls "$EVIDENCE_DIR/released"` compared with the names in `SHA256SUMS`                                    | No asset is missing and none is extra. `SHA256SUMS` lists every asset except itself                                 |
-| `jq -r '.assets' "$EVIDENCE_DIR/released/release-manifest.json"`                                         | The manifest's own hash of every asset except itself and `SHA256SUMS`                                               |
-| `jq -r '.source' "$EVIDENCE_DIR/released/release-manifest.json"`                                         | The repository, the released commit and the deploy tag the assets claim. Compare `.commit` with the released commit |
-| `jq '.toolchain, .compiler' "$EVIDENCE_DIR/released/release-manifest.json"`                              | The solc version, the Foundry version, the hash of `yarn.lock` and the compiler settings that built the bytes       |
-| `git show "deploy/v${VERSION}:release/addresses.json" \| diff - "$EVIDENCE_DIR/released/addresses.json"` | The addresses in the deploy tag are the published addresses                                                         |
-| `diff -r "$EVIDENCE_DIR/dry-run/dist" "$EVIDENCE_DIR/released"`                                          | The published assets match the reviewed dry run                                                                     |
+| Command                                                                                                          | What it proves                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `gh release view "v${VERSION}" --repo eco/eco-routes --json tagName,isDraft,url,assets`                          | The release exists and is published, not a draft. It lists the asset names                                          |
+| `gh release download "v${VERSION}" --repo eco/eco-routes --dir "$EVIDENCE_DIR/released"`                         | Gives a local copy for the checks below. A local copy is not publication                                            |
+| `(cd "$EVIDENCE_DIR/released" && shasum -a 256 -c SHA256SUMS)`                                                   | Every asset listed in `SHA256SUMS` has the listed hash                                                              |
+| `ls "$EVIDENCE_DIR/released"` compared with the names in `SHA256SUMS`                                            | No asset is missing and none is extra. `SHA256SUMS` lists every asset except itself                                 |
+| `jq -r '.assets' "$EVIDENCE_DIR/released/release-manifest.json"`                                                 | The manifest's own hash of every asset except itself and `SHA256SUMS`                                               |
+| `jq -r '.source' "$EVIDENCE_DIR/released/release-manifest.json"`                                                 | The repository, the released commit and the deploy tag the assets claim. Compare `.commit` with the released commit |
+| `jq '.toolchain, .compiler' "$EVIDENCE_DIR/released/release-manifest.json"`                                      | The solc version, the Foundry version, the hash of `yarn.lock` and the compiler settings that built the bytes       |
+| `git show "deploy/v${VERSION}:release/addresses.json" \| diff - "$EVIDENCE_DIR/released/addresses.json"`         | The addresses in the deploy tag are the published addresses                                                         |
+| `diff -r "$EVIDENCE_DIR/dry-run/dist" "$EVIDENCE_DIR/released"`                                                  | The published assets match the reviewed dry run                                                                     |
+| `(cd "$EVIDENCE_DIR/dry-run" && shasum -a 256 dist/SHA256SUMS stamped.patch \| shasum -a 256 \| cut -d ' ' -f1)` | Recomputes the reviewed digest; compare it with the dry-run summary                                                 |
 
 ### Versions and addresses
 
@@ -57,10 +58,10 @@ Set `VERSION` to the version without `v`. Use a fresh `EVIDENCE_DIR`. Every comm
 
 ### Provenance
 
-| Command                                                                                                                              | What it proves                                                                                                                    |
-| ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml`, for each asset | The asset was attested by the `Release` workflow of this repository                                                               |
-| A successful `Reproduce release` run for `v${VERSION}`                                                                               | Every published asset, and the source at `deploy/v${VERSION}`, are byte for byte what the build produces from the released commit |
+| Command                                                                                                                                                           | What it proves                                                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml --source-ref refs/heads/main`, for each asset | The asset was attested by the `Release` workflow on `main`                                                                        |
+| A successful `Reproduce release` run for `v${VERSION}`                                                                                                            | Every published asset, and the source at `deploy/v${VERSION}`, are byte for byte what the build produces from the released commit |
 
 ### Report
 
@@ -125,7 +126,7 @@ The sources define no procedure. The steps below state what the sources let you 
 10. Check the assembled directory: every file is listed in `SHA256SUMS` and in the manifest with its hash, and nothing else is there.
 11. Decide the stamped source for `deploy/v<version>`. A normal deploy tag is a child of the released commit and holds the stamped contracts and `release/addresses.json`. What a mixed release tags is not in the sources: design case by case.
 12. Make sure no `Release` run is in progress or starts during the assembly. Runs use the concurrency group `release`.
-13. Publish only through the reviewed and authorized recipe. Never overwrite a tag or a published asset. The tag ruleset forbids updating or deleting `v*` and `deploy/*`, and immutable releases forbid replacing a published asset. A version that is used up is not reused.
+13. Publish only through the reviewed and authorized recipe. Never overwrite a tag or a published asset. A tag ruleset can forbid tag updates and deletions. GitHub releases remain mutable.
 14. Record a provenance table: each asset, its hash, and whether it is inherited (from which release) or newly built (from which commit).
 
 If a reviewed recipe for a "design case by case" step does not exist, deliver the evidence and name the missing step. Do not publish.

@@ -92,6 +92,26 @@ describe('release workflow', () => {
       const stale = run('Check the reviewed commit', root, env)
       expect(stale.status).toBe(1)
       expect(stale.stdout).toContain('Remote branch moved')
+
+      const candidate = path.join(root, 'candidate', 'dist')
+      fs.mkdirSync(candidate, { recursive: true })
+      fs.writeFileSync(
+        path.join(candidate, 'release-manifest.json'),
+        JSON.stringify({ version: '2.13.0', source: { commit } }),
+      )
+      const recheck = () =>
+        run('Recheck the publish ref', root, {
+          ...env,
+          VERSION: '2.13.0',
+          RUNNER_TEMP: root,
+        })
+      expect(recheck().stdout).toContain('Remote branch moved')
+      git('push', '-q', 'origin', 'HEAD:refs/tags/v2.13.0')
+      expect(recheck().status).toBe(1)
+      git('push', '-q', 'origin', 'main:refs/tags/deploy/v2.13.0')
+      expect(recheck().status).toBe(0)
+      git('push', '-q', '--force', 'origin', 'main:refs/tags/v2.13.0')
+      expect(recheck().stdout).toContain('conflicts with the reviewed release')
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
@@ -134,6 +154,146 @@ describe('release workflow', () => {
     }
   })
 
+  it('plans from main even when Git defaults to master', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-plan-'))
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+    try {
+      git('init', '-q', '-b', 'main')
+      fs.copyFileSync(
+        path.join(REPO_ROOT, '.releaserc.json'),
+        path.join(root, '.releaserc.json'),
+      )
+      git('add', '.releaserc.json')
+      git(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        'commit',
+        '-qm',
+        'chore: baseline',
+      )
+      git('tag', 'v2.12.0')
+      git(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        'commit',
+        '-qm',
+        'fix: release',
+        '--allow-empty',
+      )
+      git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+      const config = path.join(root, 'gitconfig')
+      const output = path.join(root, 'output')
+      fs.writeFileSync(config, '[init]\n\tdefaultBranch = master\n')
+      fs.mkdirSync(path.join(root, 'candidate'))
+      const plan = spawnSync(
+        process.execPath,
+        [path.join(REPO_ROOT, 'scripts/release/plan.mjs')],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            GIT_CONFIG_GLOBAL: config,
+            GITHUB_REPOSITORY: 'eco/eco-routes',
+            GITHUB_REF: 'refs/heads/main',
+            GITHUB_OUTPUT: output,
+            RUNNER_TEMP: root,
+          },
+          encoding: 'utf8',
+        },
+      )
+      if (plan.status !== 0) throw new Error(`${plan.stdout}\n${plan.stderr}`)
+      expect(fs.readFileSync(output, 'utf8')).toContain('version=2.12.1')
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['absent', 'partial', 'published', 'conflict'])(
+    'resumes publication with a %s release without replacing assets',
+    (state) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-resume-'))
+      try {
+        fs.mkdirSync(path.join(root, 'candidate', 'dist'), { recursive: true })
+        fs.mkdirSync(path.join(root, 'server'))
+        fs.writeFileSync(
+          path.join(root, 'candidate', 'dist', 'one.json'),
+          'one',
+        )
+        fs.writeFileSync(
+          path.join(root, 'candidate', 'dist', 'two.json'),
+          'two',
+        )
+        if (state !== 'absent')
+          fs.writeFileSync(
+            path.join(root, 'server', 'one.json'),
+            state === 'conflict' ? 'wrong' : 'one',
+          )
+        if (state === 'published')
+          fs.writeFileSync(path.join(root, 'server', 'two.json'), 'two')
+        fs.writeFileSync(
+          path.join(root, 'gh'),
+          `#!/bin/bash
+set -eu
+server="$RUNNER_TEMP/server"
+case "$1 $2" in
+  "api --paginate")
+    case "$TEST_STATE" in
+      published) echo false ;;
+      absent) ;;
+      *) echo true ;;
+    esac ;;
+  "release create") touch "$RUNNER_TEMP/draft" ;;
+  "release view") find "$server" -type f | wc -l ;;
+  "release download")
+    mkdir -p "$5"
+    cp "$server"/* "$5/" ;;
+  "release upload")
+    for file in "\${@:4}"; do
+      test ! -e "$server/\${file##*/}"
+      cp "$file" "$server/"
+    done ;;
+  "release edit") touch "$RUNNER_TEMP/published" ;;
+  *) exit 42 ;;
+esac
+`,
+          { mode: 0o755 },
+        )
+        fs.writeFileSync(
+          path.join(root, 'git'),
+          `#!/bin/bash
+case "$1" in
+  push) ;;
+  ls-remote|rev-parse) echo reviewed ;;
+  *) exit 42 ;;
+esac
+`,
+          { mode: 0o755 },
+        )
+        const publish = run('Resume and publish the release', root, {
+          RUNNER_TEMP: root,
+          PATH: `${root}:${process.env.PATH}`,
+          VERSION: '2.13.0',
+          TEST_STATE: state,
+        })
+        expect(publish.status).toBe(state === 'conflict' ? 1 : 0)
+        expect(fs.existsSync(path.join(root, 'draft'))).toBe(state === 'absent')
+        expect(fs.existsSync(path.join(root, 'published'))).toBe(
+          state === 'absent' || state === 'partial',
+        )
+        expect(fs.existsSync(path.join(root, 'server', 'two.json'))).toBe(
+          state !== 'conflict',
+        )
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
+
   it('moves a maintenance branch forward only', () => {
     const branch = release['Update the maintenance branch']
     expect(branch).toMatch(
@@ -142,20 +302,12 @@ describe('release workflow', () => {
     expect(branch).not.toMatch(/--force|\+HEAD/)
   })
 
-  it('publishes only after checking the reviewed candidate and uploaded draft', () => {
+  it('checks the reviewed candidate and stamped source before publication', () => {
     expect(order.indexOf('Verify the reviewed candidate')).toBeLessThan(
       order.indexOf('Tag the stamped source'),
     )
     expect(order.indexOf('Tag the stamped source')).toBeLessThan(
-      order.indexOf('Create the draft release'),
-    )
-    expect(release['Create the draft release']).toMatch(
-      /gh release create .*--draft --verify-tag/,
-    )
-    const publish = release['Check the draft and publish it']
-    expect(publish.indexOf('diff -r')).toBeGreaterThan(0)
-    expect(publish.indexOf('diff -r')).toBeLessThan(
-      publish.indexOf('gh release edit "v${VERSION}" --draft=false'),
+      order.indexOf('Resume and publish the release'),
     )
   })
 

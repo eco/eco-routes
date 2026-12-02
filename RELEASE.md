@@ -164,16 +164,20 @@ The build stamps the working tree. `git checkout -- contracts && rm -r release/a
 
 ## When a run fails
 
-| Failed                                                     | State left                  | What to do                                                                                                                                                                                                                                        |
-| ---------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Before the deploy tag is pushed                            | Nothing                     | Run again                                                                                                                                                                                                                                         |
-| After the deploy tag, before `v<version>` exists           | `deploy/v<version>`         | Run again from the same commit. The run requires the existing tag to hold the same source on the same parent                                                                                                                                      |
-| After `v<version>` exists, before the release is published | Both tags; possibly a draft | The version is used up. Delete the draft if present. The next release takes the next version and continues from `deploy/v<version>`: its summary compares with that unpublished version, and an unchanged contract keeps the version it got there |
-| Updating the maintenance branch                            | A published release         | Create `releases/<major>.<minor>.x` from the tag by hand, or merge the tag into it                                                                                                                                                                |
+Use **Re-run failed jobs** on the original publishing run. This reuses the
+successful build's candidate, including its reviewed digest and version.
+Do not dispatch a fresh release to resume after `v<version>` exists.
 
-A run never overwrites a tag or a release. If a deploy tag was pushed and the
-branch has moved since, the computed version is the same but the tag's parent
-is not; an administrator removes that deploy tag.
+| State left                                | What the retry does                                                                                |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| No tags                                   | Requires the reviewed commit to still be the branch head, then publishes                           |
+| Only `deploy/v<version>`                  | Requires the same stamped tree and parent and the same branch head                                 |
+| Both tags; no release                     | Checks both tags and creates the draft                                                             |
+| Draft with some assets                    | Checks existing assets, uploads only missing files, then verifies the full draft before publishing |
+| Published; maintenance branch step failed | Checks the published assets without changing the release, then retries the branch update           |
+
+The job stops on conflicting tags or assets. It never overwrites them.
+If the candidate artifact has expired, the workflow cannot resume that run.
 
 ## Patching an earlier line
 
@@ -194,14 +198,15 @@ release. Publish from `main` for now.
 A repository administrator sets these once:
 
 - **Environment `release`** with required reviewers and self-review blocked,
-  limited to `main`. Disable administrator bypass.
+  limited to `main`. Administrators can bypass approval.
 - **Repository variable `DEPLOYER_ADDRESS`**: the public address of the
   deployer. Release uses only this address. Keep `DEPLOYER_PRIVATE_KEY` in
   `release` for deployment, which must verify its signer against the release
   manifest before broadcasting. Changing the public address moves every
   instance in the next release.
 - **Tag ruleset** that forbids updating or deleting `v*` and `deploy/*`.
-- **Immutable releases**, so a published asset cannot be replaced.
+  This does not restrict tag creation. GitHub releases remain mutable;
+  the workflow does not replace published assets.
 
 ## Not part of a release
 

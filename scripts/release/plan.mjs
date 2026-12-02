@@ -27,6 +27,7 @@ try {
     "+refs/notes/*:refs/notes/*",
   )
   git("-C", mirror, "update-ref", GITHUB_REF, git("rev-parse", "HEAD"))
+  git("-C", mirror, "symbolic-ref", "HEAD", GITHUB_REF)
 
   // Branch discovery ignores semantic-release's env option. Set process-wide
   // Git config so every subprocess uses the mirror, never a network remote.
