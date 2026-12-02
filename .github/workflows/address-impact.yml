@@ -1,0 +1,61 @@
+name: Address impact
+
+on:
+  pull_request:
+    paths:
+      - "contracts/**"
+      - "release/**"
+      - "scripts/release/**"
+      - "foundry.toml"
+      - "remappings.txt"
+      - "yarn.lock"
+      - ".github/workflows/address-impact.yml"
+
+env:
+  # Must equal release.yml, or this would not predict what a release does.
+  FOUNDRY_VERSION: "v1.5.1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  address-impact:
+    name: Addresses the next release would move
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0 # the deploy tag of the latest release
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      # Builds what a release from this pull request would contain and compares it with
+      # the latest release. The version is the placeholder, so a changed contract shows
+      # 0.0.0 and a moved create2 address is not the one the release will fix.
+      - name: Compare with the latest release
+        run: |
+          previous=()
+          latest=$(git tag --list 'deploy/v*' --sort=-v:refname | head -1)
+          if [ -n "$latest" ]; then
+            git show "${latest}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
+            previous=(--previous "$RUNNER_TEMP/previous-addresses.json")
+          fi
+          echo "What a release from this pull request would move. Versions and moved addresses are placeholders." >> "$GITHUB_STEP_SUMMARY"
+          yarn release:build --version 0.0.0 --commit "$(git rev-parse HEAD)" \
+            "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"

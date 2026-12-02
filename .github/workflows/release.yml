@@ -1,0 +1,197 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Compute the version and every address and build every asset, but publish nothing"
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # forge of this Foundry release builds the released bytecode. solc and its settings are
+  # pinned in foundry.toml and asserted by scripts/release/build.ts. Changing either can
+  # change bytecode, which moves every affected address.
+  FOUNDRY_VERSION: "v1.5.1"
+  SEMANTIC_RELEASE_VERSION: "23.1.1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0 # semantic-release and the previous deploy tag need history and tags
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - name: Compute next version (dry run)
+        id: dry
+        uses: cycjimmy/semantic-release-action@ad51787758d9654d5a75150a89a6fa9b3ccef95e # v8.1.4
+        with:
+          semantic_version: ${{ env.SEMANTIC_RELEASE_VERSION }}
+          dry_run: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Summarize no release
+        if: steps.dry.outputs.new_release_published != 'true'
+        run: |
+          echo "## No release: no releasable commits since the last tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preflight
+        if: steps.dry.outputs.new_release_published == 'true'
+        env:
+          VERSION: ${{ steps.dry.outputs.new_release_version }}
+          LAST: ${{ steps.dry.outputs.last_release_version }}
+        run: |
+          forge --version | grep -F "Version: ${FOUNDRY_VERSION#v}"
+          # Without a release of 2.12.0 or later behind it, the version was computed from
+          # the legacy v1.x tags.
+          if [ "$(printf '%s\n' 2.12.0 "$LAST" | sort -V | head -1)" != 2.12.0 ]; then
+            echo "::error::The last release found is '${LAST}'. A release needs v2.12.0 or later reachable from this branch."
+            exit 1
+          fi
+          # semantic-release only sees tags reachable from this branch. A tag for this
+          # version anywhere else means the version is taken.
+          if [ -n "$(git ls-remote origin "refs/tags/v${VERSION}")" ]; then
+            echo "::error::Tag v${VERSION} already exists and is not part of this branch's history."
+            exit 1
+          fi
+
+      # An instance keeps its address when nothing about it changed since the previous
+      # release, whose addresses are in that release's deploy tag. Before the first pipeline
+      # release there is no deploy tag and every instance is new. A missing tag later would
+      # silently move every address, so that fails.
+      - name: Load the previous release's addresses
+        if: steps.dry.outputs.new_release_published == 'true'
+        env:
+          LAST: ${{ steps.dry.outputs.last_release_version }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/deploy/v${LAST}" > /dev/null; then
+            git show "deploy/v${LAST}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
+          elif [ -n "$(git tag --list 'deploy/v*')" ]; then
+            echo "::error::deploy/v${LAST} does not exist, but other deploy tags do."
+            exit 1
+          fi
+
+      # Stamps the working tree: each contract gets its version, the changed ones this
+      # release's, and release/addresses.json is written. main never sees that tree; it
+      # reaches git only through the deploy/v<version> tag.
+      - name: Build the release
+        if: steps.dry.outputs.new_release_published == 'true'
+        env:
+          VERSION: ${{ steps.dry.outputs.new_release_version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          previous=()
+          if [ -s "$RUNNER_TEMP/previous-addresses.json" ]; then
+            previous=(--previous "$RUNNER_TEMP/previous-addresses.json")
+          fi
+          yarn release:build --version "$VERSION" --commit "$(git rev-parse HEAD)" \
+            "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run: nothing was published." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Explorers verify, and reproduce.yml rebuilds, the source as deployed, so tag a commit
+      # that carries the stamped contracts on top of the release commit. It is pushed before
+      # the release, so no release exists without it; a re-run accepts an existing tag only if
+      # it carries the same source on the same parent. A dry run builds the commit, which
+      # checks the guard, but pushes nothing.
+      - name: Tag the stamped source
+        if: steps.dry.outputs.new_release_published == 'true'
+        env:
+          VERSION: ${{ steps.dry.outputs.new_release_version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          git add contracts release/addresses.json
+          commit=$(git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit-tree "$(git write-tree)" -p HEAD -m "chore: versions and addresses for v${VERSION}")
+          tag="deploy/v${VERSION}"
+          existing=$(git ls-remote origin "refs/tags/${tag}" | cut -f1)
+          if [ -n "$existing" ]; then
+            git fetch --no-tags origin "refs/tags/${tag}"
+            test "$(git rev-parse "FETCH_HEAD^{tree}")" = "$(git rev-parse "${commit}^{tree}")"
+            test "$(git rev-parse "FETCH_HEAD^")" = "$(git rev-parse HEAD)"
+            echo "${tag} already carries this source"
+          elif [ "$DRY_RUN" != true ]; then
+            git tag "$tag" "$commit"
+            git push origin "refs/tags/${tag}"
+          fi
+
+      - name: Upload dry-run assets
+        if: inputs.dry_run && steps.dry.outputs.new_release_published == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-v${{ steps.dry.outputs.new_release_version }}-dry-run
+          path: dist/
+          if-no-files-found: error
+
+      # The deploy workflow accepts only assets this workflow attested.
+      - name: Attest the release assets
+        if: steps.dry.outputs.new_release_published == 'true' && !inputs.dry_run
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+
+      # .releaserc.json makes this a draft, so the release is not visible until the next
+      # step has compared what was uploaded with what was built.
+      - name: Create the draft release
+        id: semantic
+        if: steps.dry.outputs.new_release_published == 'true' && !inputs.dry_run
+        uses: cycjimmy/semantic-release-action@ad51787758d9654d5a75150a89a6fa9b3ccef95e # v8.1.4
+        with:
+          semantic_version: ${{ env.SEMANTIC_RELEASE_VERSION }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check the draft and publish it
+        if: steps.semantic.outputs.new_release_published == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.dry.outputs.new_release_version }}
+          RELEASED: ${{ steps.semantic.outputs.new_release_version }}
+        run: |
+          test "$RELEASED" = "$VERSION"
+          test "$(git rev-parse "v${VERSION}^{commit}")" = "$(git rev-parse HEAD)"
+          gh release download "v${VERSION}" --dir "$RUNNER_TEMP/released"
+          diff -r dist "$RUNNER_TEMP/released"
+          gh release edit "v${VERSION}" --draft=false
+
+      - name: Create maintenance branch
+        if: steps.semantic.outputs.new_release_published == 'true'
+        env:
+          VERSION: ${{ steps.dry.outputs.new_release_version }}
+        run: |
+          branch="releases/${VERSION%.*}.x"
+          if [ -z "$(git ls-remote origin "refs/heads/${branch}")" ]; then
+            git push origin "v${VERSION}^{commit}:refs/heads/${branch}"
+          fi

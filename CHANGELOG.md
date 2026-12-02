@@ -1,3 +1,5 @@
+Releases after 2.12.0 are described in the [GitHub release notes](https://github.com/eco/eco-routes/releases). This file is no longer updated.
+
 ## 2.12.0 (2026-09-29)
 
 * feat: add proven cancellation for fast permissionless refunds (#443) ([b57b222](https://github.com/eco/eco-routes/commit/b57b222)), closes [#443](https://github.com/eco/eco-routes/issues/443)
