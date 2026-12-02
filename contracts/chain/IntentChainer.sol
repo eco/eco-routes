@@ -8,6 +8,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import {IIntentSource} from "../interfaces/IIntentSource.sol";
+import {ISemver} from "../interfaces/ISemver.sol";
 import {Reward} from "../types/Intent.sol";
 import {IntentTemplate} from "./IntentTemplate.sol";
 
@@ -45,7 +46,7 @@ import {IntentTemplate} from "./IntentTemplate.sol";
  *      withdraw accepts Status.Initial and pays from the live vault balance. Rendered remote vaults are
  *      only bytes inside the route and cannot redirect the local push.
  */
-contract IntentChainer is ReentrancyGuard {
+contract IntentChainer is ReentrancyGuard, ISemver {
     using SafeERC20 for IERC20;
 
     // ============ Types ============
@@ -377,5 +378,15 @@ contract IntentChainer is ReentrancyGuard {
         if (order.reward.deadline < block.timestamp + MIN_DEADLINE_BUFFER) {
             revert DeadlineTooSoon(order.reward.deadline, block.timestamp);
         }
+    }
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Defined here rather than in a shared base, so changing this
+     *      contract's version leaves every other contract's bytecode unchanged
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
     }
 }

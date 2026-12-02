@@ -5,14 +5,13 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {ILayerZeroReceiver} from "../interfaces/layerzero/ILayerZeroReceiver.sol";
 import {ILayerZeroEndpointV2} from "../interfaces/layerzero/ILayerZeroEndpointV2.sol";
 import {MessageBridgeProver} from "./MessageBridgeProver.sol";
-import {Semver} from "../libs/Semver.sol";
 
 /**
  * @title LayerZeroProver
  * @notice Prover implementation using LayerZero's cross-chain messaging system
  * @dev Processes proof messages from LayerZero endpoint and records proven intents
  */
-contract LayerZeroProver is ILayerZeroReceiver, MessageBridgeProver, Semver {
+contract LayerZeroProver is ILayerZeroReceiver, MessageBridgeProver {
     using SafeCast for uint256;
     /**
      * @notice Struct for unpacked data from _data parameter
@@ -320,5 +319,15 @@ contract LayerZeroProver is ILayerZeroReceiver, MessageBridgeProver, Semver {
             gasToUse // already uint128
         );
         params.payInLzToken = false;
+    }
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Defined here rather than in a shared base, so changing this
+     *      contract's version leaves every other contract's bytecode unchanged
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
     }
 }

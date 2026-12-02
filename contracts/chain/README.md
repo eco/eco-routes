@@ -230,9 +230,10 @@ The address is identical on 16 chains: **1, 10, 56, 130, 137, 143, 146, 480, 999
 [deployment manifest](../../deployments/intent-chainer-v5.json) for receipts, source
 commits, compiler settings and the exact runtime-code hash. The deployed bytes were
 reproduced from commit `4d0c05e0` (the head of PR #438; `4ed1aa14` is the first commit
-that builds them), and `main` builds the same init code and runtime code with
-`forge build contracts/chain/IntentChainer.sol`. Using V5 requires client address
-updates; no Portal or Vault redeployment is needed.
+that builds them), and `main` built the same init code and runtime code with
+`forge build contracts/chain/IntentChainer.sol` up to commit `a70fcd0c`. Later commits
+add `version()` to the contract, so they build different bytes. Using V5 requires client
+address updates; no Portal or Vault redeployment is needed.
 
 **INTENT_CHAINER_V4** was deployed and verified on 2026-09-09 (Arc: 2026-11-13) at:
 

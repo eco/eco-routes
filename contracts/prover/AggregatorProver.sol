@@ -3,7 +3,6 @@ pragma solidity ^0.8.26;
 
 import {ERC165} from "@openzeppelin/contracts/utils/introspection/ERC165.sol";
 import {IProver} from "../interfaces/IProver.sol";
-import {Semver} from "../libs/Semver.sol";
 import {Whitelist} from "../libs/Whitelist.sol";
 import {AddressConverter} from "../libs/AddressConverter.sol";
 
@@ -41,7 +40,7 @@ import {AddressConverter} from "../libs/AddressConverter.sol";
 ///      CREATE3 parity makes `reward.prover` the correct recipient too, which
 ///      makes this a real footgun: the pattern that works for every other
 ///      prover silently does not work here.
-contract AggregatorProver is IProver, ERC165, Whitelist, Semver {
+contract AggregatorProver is IProver, ERC165, Whitelist {
     using AddressConverter for bytes32;
 
     /// @notice Proof mechanism identifier
@@ -409,5 +408,15 @@ contract AggregatorProver is IProver, ERC165, Whitelist, Semver {
         return
             interfaceId == type(IProver).interfaceId ||
             super.supportsInterface(interfaceId);
+    }
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Defined here rather than in a shared base, so changing this
+     *      contract's version leaves every other contract's bytecode unchanged
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
     }
 }

@@ -2,15 +2,16 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import {
-  assertCanonicalFileUpdated,
+  assertVersionedContractsUpdated,
   updateSolidityVersions,
   updatePackageJsonVersion,
+  VERSIONED_CONTRACTS,
 } from '../update-versions'
 
 const VERSIONED_CONTRACT = `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-abstract contract Semver {
+contract Portal {
     /**
      * @notice Returns the semantic version of the contract
      */
@@ -35,9 +36,9 @@ describe('update-versions', () => {
 
   beforeEach(() => {
     rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'update-versions-'))
-    fs.mkdirSync(path.join(rootDir, 'contracts', 'libs'), { recursive: true })
+    fs.mkdirSync(path.join(rootDir, 'contracts'), { recursive: true })
     fs.writeFileSync(
-      path.join(rootDir, 'contracts', 'libs', 'Semver.sol'),
+      path.join(rootDir, 'contracts', 'Portal.sol'),
       VERSIONED_CONTRACT,
     )
     fs.writeFileSync(
@@ -59,22 +60,20 @@ describe('update-versions', () => {
 
     expect(updated).toHaveLength(1)
     const content = fs.readFileSync(
-      path.join(rootDir, 'contracts', 'libs', 'Semver.sol'),
+      path.join(rootDir, 'contracts', 'Portal.sol'),
       'utf8',
     )
     expect(content).toContain('return "3.2.7";')
     expect(content).not.toContain('return "2.6";')
   })
 
-  it('produces compilable-shaped output (single well-formed function)', () => {
+  it('changes only the version literal, leaving the formatting as it was', () => {
     updateSolidityVersions(rootDir, '3.2.7')
     const content = fs.readFileSync(
-      path.join(rootDir, 'contracts', 'libs', 'Semver.sol'),
+      path.join(rootDir, 'contracts', 'Portal.sol'),
       'utf8',
     )
-    expect(content).toContain(
-      'function version() external pure returns (string memory) { return "3.2.7"; }',
-    )
+    expect(content).toBe(VERSIONED_CONTRACT.replace('"2.6"', '"3.2.7"'))
   })
 
   it('leaves files without a version() function untouched', () => {
@@ -92,38 +91,40 @@ describe('update-versions', () => {
     expect(second).toHaveLength(0)
   })
 
-  it('bumps an already-rewritten single-line version() to a new version', () => {
+  it('bumps an already-rewritten version() to a new version', () => {
     updateSolidityVersions(rootDir, '3.2.7')
     const bumped = updateSolidityVersions(rootDir, '3.2.8')
 
     expect(bumped).toHaveLength(1)
     const content = fs.readFileSync(
-      path.join(rootDir, 'contracts', 'libs', 'Semver.sol'),
+      path.join(rootDir, 'contracts', 'Portal.sol'),
       'utf8',
     )
-    expect(content).toContain(
-      'function version() external pure returns (string memory) { return "3.2.8"; }',
-    )
+    expect(content).toContain('return "3.2.8";')
     expect(content).not.toContain('3.2.7')
   })
 
   it('returns an empty list when nothing matches the rewrite pattern', () => {
-    fs.rmSync(path.join(rootDir, 'contracts', 'libs', 'Semver.sol'))
+    fs.rmSync(path.join(rootDir, 'contracts', 'Portal.sol'))
     const updated = updateSolidityVersions(rootDir, '3.2.7')
     expect(updated).toHaveLength(0)
   })
 
-  it('accepts an update list containing the canonical Semver.sol', () => {
-    const updated = updateSolidityVersions(rootDir, '3.2.7')
-    expect(() => assertCanonicalFileUpdated(updated)).not.toThrow()
+  it('accepts an update list containing every deployed contract', () => {
+    const updated = VERSIONED_CONTRACTS.map((file) => path.join(rootDir, file))
+    expect(() =>
+      assertVersionedContractsUpdated(rootDir, updated),
+    ).not.toThrow()
   })
 
-  it('rejects an update list missing the canonical Semver.sol', () => {
-    // Only a test helper matched the rewrite pattern; the deployed
-    // contract's version() drifted out of shape and would go stale
-    const updated = [path.join(rootDir, 'contracts', 'test', 'TestProver.sol')]
-    expect(() => assertCanonicalFileUpdated(updated)).toThrow(
-      /Semver\.sol was not rewritten/,
+  it('rejects an update list missing one deployed contract', () => {
+    // One deployed contract's version() drifted out of the rewrite shape and
+    // would go stale while the others, and the test helpers, were rewritten
+    const updated = VERSIONED_CONTRACTS.filter(
+      (file) => file !== 'contracts/prover/HyperProver.sol',
+    ).map((file) => path.join(rootDir, file))
+    expect(() => assertVersionedContractsUpdated(rootDir, updated)).toThrow(
+      /^contracts\/prover\/HyperProver\.sol was not rewritten/,
     )
   })
 

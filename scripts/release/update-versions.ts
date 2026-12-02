@@ -9,17 +9,33 @@
  * deployment addresses. Full major.minor.patch is intentional (see
  * CLAUDE/specs/2026-07-08-semver-release-design.md).
  */
-import { execFileSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 
-const VERSION_FUNCTION_REGEX =
-  /function version\(\) external pure returns \(string memory\) \{[^}]*\}/
+// Captures everything around the literal so a rewrite changes nothing else
+const VERSION_LITERAL_REGEX =
+  /(function version\(\) external pure returns \(string memory\) \{\s*return ")[^"]*(";\s*\})/
 
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/
 
-/** The deployed contract whose version() must always be rewritten */
-const CANONICAL_VERSION_FILE = path.join('contracts', 'libs', 'Semver.sol')
+/**
+ * The deployed contracts, each defining its own version(). There is no shared
+ * base: a version() in one would change every inheriting contract's bytecode
+ * at once.
+ */
+export const VERSIONED_CONTRACTS = [
+  'contracts/Portal.sol',
+  'contracts/PortalTron.sol',
+  'contracts/chain/IntentChainer.sol',
+  'contracts/prover/AggregatorProver.sol',
+  'contracts/prover/CCIPProver.sol',
+  'contracts/prover/CCTPProver.sol',
+  'contracts/prover/HyperProver.sol',
+  'contracts/prover/LayerZeroProver.sol',
+  'contracts/prover/LocalProver.sol',
+  'contracts/prover/MetaProver.sol',
+  'contracts/prover/PolymerProver.sol',
+]
 
 export function updateSolidityVersions(
   rootDir: string,
@@ -34,12 +50,9 @@ export function updateSolidityVersions(
         walk(fullPath)
       } else if (entry.name.endsWith('.sol')) {
         const content = fs.readFileSync(fullPath, 'utf8')
-        if (!VERSION_FUNCTION_REGEX.test(content)) {
-          continue
-        }
         const next = content.replace(
-          VERSION_FUNCTION_REGEX,
-          `function version() external pure returns (string memory) { return "${version}"; }`,
+          VERSION_LITERAL_REGEX,
+          (_match, head: string, tail: string) => head + version + tail,
         )
         if (next !== content) {
           fs.writeFileSync(fullPath, next, 'utf8')
@@ -54,15 +67,20 @@ export function updateSolidityVersions(
 }
 
 /**
- * Throws unless the canonical deployed contract (contracts/libs/Semver.sol)
- * is among the rewritten files. The test provers also match the rewrite
- * pattern, so a bare zero-check would pass while the deployed version
- * silently went stale.
+ * Throws unless every deployed contract is among the rewritten files. The
+ * test provers also match the rewrite pattern, so a bare zero-check would pass
+ * while a deployed contract's version silently went stale.
  */
-export function assertCanonicalFileUpdated(updated: string[]): void {
-  if (!updated.some((f) => f.endsWith(CANONICAL_VERSION_FILE))) {
+export function assertVersionedContractsUpdated(
+  rootDir: string,
+  updated: string[],
+): void {
+  const stale = VERSIONED_CONTRACTS.filter(
+    (file) => !updated.includes(path.join(rootDir, file)),
+  )
+  if (stale.length > 0) {
     throw new Error(
-      `${CANONICAL_VERSION_FILE} was not rewritten — the deployed contract's version() would be stale. Aborting the release.`,
+      `${stale.join(', ')} was not rewritten — the deployed contract's version() would be stale. Aborting the release.`,
     )
   }
 }
@@ -91,13 +109,7 @@ export function main(argv: string[]): void {
       `No version() function was rewritten under contracts/ — the source no longer matches the rewrite pattern. Aborting so the release fails loudly instead of tagging an unchanged version.`,
     )
   }
-  assertCanonicalFileUpdated(updated)
-  // Format only the rewritten files so release commits stay version-only and
-  // never sweep unrelated format drift into deployed-source history
-  execFileSync('npx', ['prettier', '--write', ...updated], {
-    cwd: rootDir,
-    stdio: 'inherit',
-  })
+  assertVersionedContractsUpdated(rootDir, updated)
   updatePackageJsonVersion(rootDir, version)
   console.log(
     `Updated ${updated.length} Solidity file(s) and package.json to ${version}`,

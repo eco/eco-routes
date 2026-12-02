@@ -5,7 +5,6 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Inbox} from "../Inbox.sol";
-import {Semver} from "../libs/Semver.sol";
 import {ILocalProver} from "../interfaces/ILocalProver.sol";
 import {IPortal} from "../interfaces/IPortal.sol";
 import {AddressConverter} from "../libs/AddressConverter.sol";
@@ -18,7 +17,7 @@ import {Intent, Route, Reward, TokenAmount} from "../types/Intent.sol";
  *      Flash-fulfill withdraws from vault, executes fulfill, and immediately pays solver.
  *      Uses ReentrancyGuard to prevent cross-intent reentrancy attacks.
  */
-contract LocalProver is ILocalProver, Semver, ReentrancyGuard {
+contract LocalProver is ILocalProver, ReentrancyGuard {
     using AddressConverter for bytes32;
     using SafeERC20 for IERC20;
 
@@ -300,4 +299,14 @@ contract LocalProver is ILocalProver, Semver, ReentrancyGuard {
      * @dev Required for vault withdrawals that include native rewards
      */
     receive() external payable {}
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Defined here rather than in a shared base, so changing this
+     *      contract's version leaves every other contract's bytecode unchanged
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
+    }
 }

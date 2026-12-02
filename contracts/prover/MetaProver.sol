@@ -5,8 +5,6 @@ import {IMetalayerRecipient, ReadOperation} from "@metalayer/contracts/src/inter
 import {FinalityState} from "@metalayer/contracts/src/lib/MetalayerMessage.sol";
 import {TypeCasts} from "@hyperlane-xyz/core/contracts/libs/TypeCasts.sol";
 import {MessageBridgeProver} from "./MessageBridgeProver.sol";
-// Import Semver for versioning support
-import {Semver} from "../libs/Semver.sol";
 import {StandardHookMetadata} from "@hyperlane-xyz/core/contracts/hooks/libs/StandardHookMetadata.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IMetalayerRouterExt} from "../interfaces/IMetalayerRouterExt.sol";
@@ -17,7 +15,7 @@ import {IMetalayerRouterExt} from "../interfaces/IMetalayerRouterExt.sol";
  * @notice the terms "source" and "destination" are used in reference to a given intent: created on source chain, fulfilled on destination chain
  * @dev Processes proof messages from Metalayer router and records proven intents
  */
-contract MetaProver is IMetalayerRecipient, MessageBridgeProver, Semver {
+contract MetaProver is IMetalayerRecipient, MessageBridgeProver {
     using TypeCasts for bytes32;
     using TypeCasts for address;
     using SafeCast for uint256;
@@ -264,5 +262,15 @@ contract MetaProver is IMetalayerRecipient, MessageBridgeProver, Semver {
         recipient = sourceChainProver;
 
         message = encodedProofs;
+    }
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Defined here rather than in a shared base, so changing this
+     *      contract's version leaves every other contract's bytecode unchanged
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
     }
 }

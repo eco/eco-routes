@@ -2,7 +2,6 @@
 pragma solidity ^0.8.26;
 
 import {BaseProver} from "./BaseProver.sol";
-import {Semver} from "../libs/Semver.sol";
 import {ICrossL2ProverV2} from "../interfaces/ICrossL2ProverV2.sol";
 import {AddressConverter} from "../libs/AddressConverter.sol";
 import {Whitelist} from "../libs/Whitelist.sol";
@@ -17,7 +16,7 @@ import {Base58} from "../libs/Base58.sol";
  *      eco-routes-svm polymer-prover program (`validateSolana`). The Solana log layout is a
  *      shared ABI with that program's `prove` instruction.
  */
-contract PolymerProver is BaseProver, Whitelist, Semver {
+contract PolymerProver is BaseProver, Whitelist {
     using AddressConverter for bytes32;
     using AddressConverter for address;
 
@@ -541,5 +540,15 @@ contract PolymerProver is BaseProver, Whitelist, Semver {
             (bool ok, ) = payable(sender).call{value: msg.value}("");
             if (!ok) revert RefundFailed(sender, msg.value);
         }
+    }
+
+    /**
+     * @notice Returns the semantic version of this contract
+     * @dev Defined here rather than in a shared base, so changing this
+     *      contract's version leaves every other contract's bytecode unchanged
+     * @return Version string in semantic format
+     */
+    function version() external pure returns (string memory) {
+        return "0.0.0";
     }
 }
