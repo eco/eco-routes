@@ -196,6 +196,10 @@ its last tagged line until `refs/heads/releases/<major>.<minor>.x` exists.
 After that, only that maintenance branch can publish patches for the line,
 even if `main` has not published a newer line yet.
 
+Only the current line can update GitHub's **Latest** release. A maintenance
+patch on another line publishes without moving that alias. The current line
+comes from the highest stable version tag reachable from `main`.
+
 - To cut a maintenance branch early, create `releases/<major>.<minor>.x` at
   the latest published `v<version>` tag for the line. Protect workflow changes
   with a ruleset and allow the branch in the `release` environment before use.

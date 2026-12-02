@@ -221,6 +221,9 @@ For orphaned tags, expired artifacts, or `starter` draft assets, follow [When a 
 
 A maintenance release requires branch protection, environment access, and a previous pipeline release on its line. Operators can cut the branch at the latest published stable tag before `main` advances, but never while a release run is active: Git cannot atomically check branch absence and push a separate tag. Merge reviewed fixes only and forward-port them to `main`. If automatic branch creation fails because there is no published stable release with matching pipeline deploy state, investigate before retrying.
 
+Older-line patches leave GitHub's **Latest** release unchanged. A patch on
+`main`'s current tagged line can still become Latest.
+
 Get explicit authorization before retrying publication or changing any release, tag or branch by hand.
 
 Errors that stop a run before it publishes anything:

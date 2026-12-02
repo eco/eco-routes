@@ -359,7 +359,15 @@ jobs:
             gh release download "$tag" --dir "$downloaded"
           fi
           diff -r "$candidate/dist" "$downloaded"
-          gh release edit "$tag" --draft=false
+          latest=()
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            main_tag=$(git tag --merged refs/remotes/origin/main --sort=-version:refname --list 'v*' \
+              | awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ && !found { print; found=1 }')
+            if [ "${tag%.*}" != "${main_tag%.*}" ]; then
+              latest=(--latest=false)
+            fi
+          fi
+          gh release edit "$tag" --draft=false "${latest[@]}"
 
       # Freeze only the superseded pipeline line, without updating an existing ref.
       - name: Create the maintenance branch

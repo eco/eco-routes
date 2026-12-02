@@ -348,6 +348,9 @@ esac
     'new-owner',
     'tagged-retry',
     'network',
+    'current-line',
+    'superseded-line',
+    'published-maintenance',
   ])(
     'resumes publication with a %s release without replacing assets',
     (state) => {
@@ -368,7 +371,7 @@ esac
             path.join(root, 'server', 'one.json'),
             state === 'conflict' ? 'wrong' : 'one',
           )
-        if (state === 'published')
+        if (state === 'published' || state === 'published-maintenance')
           fs.writeFileSync(path.join(root, 'server', 'two.json'), 'two')
         fs.writeFileSync(
           path.join(root, 'gh'),
@@ -378,7 +381,7 @@ server="$RUNNER_TEMP/server"
 case "$1 $2" in
   "api --paginate")
     case "$TEST_STATE" in
-      published) echo false ;;
+      published|published-maintenance) echo false ;;
       absent|new-owner|tagged-retry|network) ;;
       *) echo true ;;
     esac ;;
@@ -392,7 +395,7 @@ case "$1 $2" in
       test ! -e "$server/\${file##*/}"
       cp "$file" "$server/"
     done ;;
-  "release edit") touch "$RUNNER_TEMP/published" ;;
+  "release edit") printf '%s\\n' "$@" > "$RUNNER_TEMP/published" ;;
   *) exit 42 ;;
 esac
 `,
@@ -417,6 +420,7 @@ case "$1" in
       printf 'reviewed\\t%s\\n' "\${@: -1}"
     fi ;;
   rev-parse) echo reviewed ;;
+  tag) PATH="\${PATH#*:}" exec git "$@" ;;
   *) exit 42 ;;
 esac
 `,
@@ -425,12 +429,42 @@ esac
         const mainPatch = ['new-owner', 'tagged-retry', 'network'].includes(
           state,
         )
+        const maintenance = [
+          'current-line',
+          'superseded-line',
+          'published-maintenance',
+        ].includes(state)
+        if (state === 'current-line' || state === 'superseded-line') {
+          const git = (...args: string[]) =>
+            execFileSync(
+              'git',
+              [
+                '-c',
+                'user.name=Test',
+                '-c',
+                'user.email=test@example.com',
+                ...args,
+              ],
+              { cwd: root, stdio: 'ignore' },
+            )
+          git('init', '-q')
+          git('commit', '-qm', 'main release', '--allow-empty')
+          git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+          git('tag', 'v2.9.90')
+          git('tag', 'v2.13.0')
+          git('tag', 'v3.0.0-rc.1')
+          if (state === 'superseded-line') git('tag', 'v2.14.0')
+          git('commit', '-qm', 'not on origin/main', '--allow-empty')
+          git('tag', 'v4.0.0')
+        }
         const publish = run('Resume and publish the release', root, {
           RUNNER_TEMP: root,
           PATH: `${root}:${process.env.PATH}`,
-          GITHUB_REF: 'refs/heads/main',
-          VERSION: mainPatch ? '2.13.1' : '2.13.0',
-          LAST: mainPatch ? '2.13.0' : '2.12.9',
+          GITHUB_REF: maintenance
+            ? 'refs/heads/releases/2.13.x'
+            : 'refs/heads/main',
+          VERSION: mainPatch || maintenance ? '2.13.1' : '2.13.0',
+          LAST: mainPatch || maintenance ? '2.13.0' : '2.12.9',
           TEST_STATE: state,
         })
         const rejected = [
@@ -445,9 +479,19 @@ esac
           state === 'absent',
         )
         expect(fs.existsSync(path.join(root, 'draft'))).toBe(createdDraft)
-        expect(fs.existsSync(path.join(root, 'published'))).toBe(
-          createdDraft || state === 'partial',
-        )
+        const published = path.join(root, 'published')
+        const edited =
+          createdDraft ||
+          ['partial', 'current-line', 'superseded-line'].includes(state)
+        expect(fs.existsSync(published)).toBe(edited)
+        if (edited) {
+          expect(
+            fs
+              .readFileSync(published, 'utf8')
+              .split('\n')
+              .includes('--latest=false'),
+          ).toBe(state === 'superseded-line')
+        }
         expect(fs.existsSync(path.join(root, 'server', 'two.json'))).toBe(
           !rejected,
         )
