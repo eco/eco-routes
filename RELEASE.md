@@ -35,7 +35,7 @@ next version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major).
 | Attest     | Each asset gets a GitHub build attestation                                                                                           | Skipped                 |
 | Draft      | The publish job tags `v<version>` and creates a draft GitHub release with the verified assets                                        | Skipped                 |
 | Publish    | The draft's assets are compared byte for byte with `dist/`, then the release is published                                            | Skipped                 |
-| Branch     | `releases/<major>.<minor>.x` is created at the release, or moved up to it                                                            | Skipped                 |
+| Branch     | Creates `releases/<major>.<minor>.x` at the release commit if missing; leaves an existing branch untouched                           | Skipped                 |
 
 `main` is never changed. The stamped source reaches git only through the
 `deploy/v<version>` tag, whose parent is the released commit.
@@ -175,7 +175,7 @@ Do not dispatch a fresh release to resume after `v<version>` exists.
 | Only `deploy/v<version>`                  | Requires the same stamped tree and parent and the same branch head                                 |
 | Both tags; no release                     | Checks both tags and creates the draft                                                             |
 | Draft with some assets                    | Checks existing assets, uploads only missing files, then verifies the full draft before publishing |
-| Published; maintenance branch step failed | Checks the published assets without changing the release, then retries the branch update           |
+| Published; maintenance branch step failed | Checks the published assets without changing the release, then retries branch creation             |
 
 The job stops on conflicting tags or assets. It never overwrites them.
 If the candidate artifact has expired, the workflow cannot resume that run.
@@ -191,19 +191,18 @@ If the candidate artifact has expired, the workflow cannot resume that run.
 
 ## Patching an earlier line
 
-Each published release creates `releases/<major>.<minor>.x` or fast-forwards
-it to the release commit.
+Each published release creates `releases/<major>.<minor>.x` at the release
+commit if it does not exist. The job never updates an existing branch.
 
 - Before releasing from a maintenance branch, protect its workflow changes
   with a ruleset and explicitly allow that branch in the `release` environment.
-  Keep branch creation and the workflow's non-force updates compatible with
-  the rules. Do not allow an unprotected `releases/*` wildcard.
+  Keep automatic branch creation allowed. Do not grant Actions a ruleset bypass.
 - semantic-release allows a maintenance patch only after `main` publishes a
   newer line. Patch the current line from `main`. The earlier line must
   already have a pipeline release with a `deploy/v<version>` baseline.
-- A branch that has commits of its own is not moved by a release from `main`.
-  The run warns; merge the release tag into the branch before releasing
-  from it.
+- If the branch lacks the latest release tag from its line, bring the tagged
+  commit into the branch through a reviewed PR. Preserve tag ancestry; do
+  not squash the sync PR.
 
 ## One-time setup
 

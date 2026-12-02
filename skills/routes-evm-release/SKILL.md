@@ -125,17 +125,17 @@ The build checks the remote branch before computing a version. After approval, t
 
 A real run does these steps in order:
 
-| Step       | What happens                                                                                                                          |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Preflight  | Checks the remote SHA before versioning, then checks the compiler and prior release                                                   |
-| Version    | Locked semantic-release computes the next version and release notes without remote write access                                       |
-| Build      | `yarn release:build` uses public `DEPLOYER_ADDRESS` to fix addresses, stamp contracts and write `dist/`                               |
-| Approval   | A reviewer approves the `release` publish job; it checks the digest and the remote SHA                                                |
-| Deploy tag | Pushes `deploy/v<version>`                                                                                                            |
-| Attest     | Each asset gets a GitHub build attestation                                                                                            |
-| Draft      | The publish job verifies or creates `v<version>` and uploads any missing draft assets                                                 |
-| Publish    | Compares every uploaded asset with `dist/`. Publishes the draft or leaves a matching published release unchanged                      |
-| Branch     | Creates `releases/<major>.<minor>.x` at the release, or moves it up to the release. Warns and leaves a branch with commits of its own |
+| Step       | What happens                                                                                                     |
+| ---------- | ---------------------------------------------------------------------------------------------------------------- |
+| Preflight  | Checks the remote SHA before versioning, then checks the compiler and prior release                              |
+| Version    | Locked semantic-release computes the next version and release notes without remote write access                  |
+| Build      | `yarn release:build` uses public `DEPLOYER_ADDRESS` to fix addresses, stamp contracts and write `dist/`          |
+| Approval   | A reviewer approves the `release` publish job; it checks the digest and the remote SHA                           |
+| Deploy tag | Pushes `deploy/v<version>`                                                                                       |
+| Attest     | Each asset gets a GitHub build attestation                                                                       |
+| Draft      | The publish job verifies or creates `v<version>` and uploads any missing draft assets                            |
+| Publish    | Compares every uploaded asset with `dist/`. Publishes the draft or leaves a matching published release unchanged |
+| Branch     | Creates `releases/<major>.<minor>.x` if missing. Existing branches advance only via reviewed PRs                 |
 
 Record the run URL and its commit. Do not publish by hand beside a running workflow. Workflow success alone is not proof of the release. Do the checks below.
 
@@ -211,7 +211,7 @@ Edit these files only when the user asked for the change. State which addresses 
 Check the tags, release and branch with the read-only commands in "After publishing".
 Use **Re-run failed jobs** on the original run to reuse the reviewed candidate.
 The workflow checks existing tags and assets, fills missing draft assets, and
-retries the maintenance branch update if the release is already published.
+retries maintenance branch creation if the release is already published.
 It never overwrites a conflicting tag or asset. Stop on a conflict or if the
 candidate artifact has expired. Do not dispatch a fresh release to resume an
 existing version.

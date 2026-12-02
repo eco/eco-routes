@@ -316,16 +316,18 @@ jobs:
           diff -r "$candidate/dist" "$downloaded"
           gh release edit "$tag" --draft=false
 
-      # Moves the line's branch up to this release, so a later patch on that branch starts
-      # from the line's latest release: semantic-release refuses a maintenance branch that
-      # lacks a release of its own line. A branch with commits of its own is left alone.
-      - name: Update the maintenance branch
+      # Existing maintenance branches require a reviewed PR. Use GitHub's
+      # create-ref endpoint so a concurrent creation cannot become an update.
+      - name: Create the maintenance branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           branch="releases/${VERSION%.*}.x"
           ref="refs/heads/${branch}"
+          head=$(git rev-parse HEAD)
           tip=$(git ls-remote origin "$ref" | awk -v ref="$ref" '$2 == ref { print $1 }')
-          if [ -z "$tip" ] || git merge-base --is-ancestor "$tip" HEAD; then
-            git push origin "HEAD:refs/heads/${branch}"
-          else
-            echo "::warning::${branch} has commits that v${VERSION} lacks and was not moved. Merge v${VERSION} into it before releasing from it."
+          if [ -z "$tip" ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$head" --jq .ref
+          elif [ "$tip" != "$head" ]; then
+            echo "::notice::${branch} was not moved. If needed, bring v${VERSION} into it through a reviewed PR."
           fi

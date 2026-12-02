@@ -315,13 +315,56 @@ esac
     },
   )
 
-  it('moves a maintenance branch forward only', () => {
-    const branch = release['Update the maintenance branch']
-    expect(branch).toMatch(
-      /if \[ -z "\$tip" \] \|\| git merge-base --is-ancestor "\$tip" HEAD; then\n\s+git push origin "HEAD:refs\/heads\/\$\{branch\}"\n\s+else\n\s+echo "::warning::/,
-    )
-    expect(branch).not.toMatch(/--force|\+HEAD/)
-  })
+  it.each(['missing', 'current', 'older'])(
+    'only creates a maintenance branch when it is missing (%s)',
+    (state) => {
+      const root = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'release-maintenance-'),
+      )
+      try {
+        fs.writeFileSync(
+          path.join(root, 'git'),
+          `#!/bin/bash
+case "$1" in
+  ls-remote)
+    case "$TEST_STATE" in
+      current) printf 'reviewed\\trefs/heads/releases/2.13.x\\n' ;;
+      older) printf 'older\\trefs/heads/releases/2.13.x\\n' ;;
+    esac ;;
+  rev-parse) echo reviewed ;;
+  *) exit 42 ;;
+esac
+`,
+          { mode: 0o755 },
+        )
+        fs.writeFileSync(
+          path.join(root, 'gh'),
+          `#!/bin/bash
+printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
+`,
+          { mode: 0o755 },
+        )
+        const result = run('Create the maintenance branch', root, {
+          RUNNER_TEMP: root,
+          PATH: `${root}:${process.env.PATH}`,
+          GITHUB_REPOSITORY: 'eco/eco-routes',
+          VERSION: '2.13.1',
+          TEST_STATE: state,
+        })
+        expect(result.status).toBe(0)
+        const created = path.join(root, 'created')
+        if (state === 'missing') {
+          expect(fs.readFileSync(created, 'utf8')).toContain(
+            'ref=refs/heads/releases/2.13.x\n-f\nsha=reviewed\n',
+          )
+        } else {
+          expect(fs.existsSync(created)).toBe(false)
+        }
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('checks the reviewed candidate and stamped source before publication', () => {
     expect(order.indexOf('Verify the reviewed candidate')).toBeLessThan(
