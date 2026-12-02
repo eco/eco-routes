@@ -3,7 +3,7 @@
  * fixes every address, and writes every release asset into dist/.
  *
  * Usage:
- *   yarn release:build --version <x.y.z> --commit <sha> \
+ *   yarn release:build --version <x.y.z> --commit <sha> --deployer <address> \
  *     [--previous <addresses.json of the previous release>] [--summary <file>]
  *
  * It changes the working tree: the contracts get their versions and
@@ -17,7 +17,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { parseArgs } from 'util'
-import { keccak256, type Abi, type Hex } from 'viem'
+import { keccak256, type Abi, type Address, type Hex } from 'viem'
 import {
   contractName,
   sourcePath,
@@ -25,6 +25,7 @@ import {
   type SaltsConfig,
 } from './config'
 import {
+  assertDeployer,
   codeVersions,
   CREATEX,
   DERIVATION_DOMAIN,
@@ -103,6 +104,8 @@ export interface BuildOptions {
   version: string
   /** The commit of the unstamped source this release is built from */
   commit: string
+  /** The account that will deploy every instance */
+  deployer: Address
   previous?: AddressesFile
   /** Defaults to dist/ under rootDir */
   outDir?: string
@@ -329,6 +332,7 @@ export function verifyDist(outDir: string, prefix?: string): void {
   )
   const derived = deriveRelease({
     config,
+    deployer: addresses.deployer,
     salts: JSON.parse(read('salts.json')),
     version: addresses.version,
     contracts,
@@ -357,6 +361,7 @@ export function buildRelease(options: BuildOptions): string {
     throw new Error(`${version} is not a valid x.y.z version`)
   }
   validateConfig(config, salts)
+  assertDeployer(options.deployer)
 
   const released = Array.from(
     new Set(Object.values(config.production).map(({ contract }) => contract)),
@@ -405,6 +410,7 @@ export function buildRelease(options: BuildOptions): string {
   )
   const addresses = deriveRelease({
     config,
+    deployer: options.deployer,
     salts,
     version,
     previous,
@@ -492,7 +498,7 @@ export function buildRelease(options: BuildOptions): string {
       vanityPrefix: addresses.vanityPrefix,
     },
     factories: { createx: CREATEX },
-    deployer: config.deployer,
+    deployer: addresses.deployer,
     contracts: Object.fromEntries(
       released.map((contract) => [
         contractName(contract),
@@ -532,19 +538,21 @@ export function main(argv: string[]): void {
     options: {
       version: { type: 'string' },
       commit: { type: 'string' },
+      deployer: { type: 'string' },
       previous: { type: 'string' },
       summary: { type: 'string' },
     },
   })
-  if (!values.version || !values.commit) {
+  if (!values.version || !values.commit || !values.deployer) {
     throw new Error(
-      'Usage: yarn release:build --version <x.y.z> --commit <sha> [--previous <addresses.json>] [--summary <file>]',
+      'Usage: yarn release:build --version <x.y.z> --commit <sha> --deployer <address> [--previous <addresses.json>] [--summary <file>]',
     )
   }
   const summary = buildRelease({
     rootDir: process.cwd(),
     version: values.version,
     commit: values.commit,
+    deployer: values.deployer as Address,
     previous: values.previous
       ? JSON.parse(fs.readFileSync(values.previous, 'utf8'))
       : undefined,

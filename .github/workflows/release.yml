@@ -26,6 +26,7 @@ defaults:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # Holds DEPLOYER_PRIVATE_KEY, the key every deployment is signed with.
     environment: release
     permissions:
       contents: write
@@ -101,6 +102,18 @@ jobs:
             exit 1
           fi
 
+      # Every address a release fixes follows from the address of the account that deploys.
+      # It is derived from the key the deploy workflow signs with, so the two cannot differ.
+      # This is the only step that sees the key; the build gets the address.
+      - name: Derive the deployer address
+        id: deployer
+        if: steps.dry.outputs.new_release_published == 'true'
+        env:
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+        run: |
+          address=$(cast wallet address --private-key "$DEPLOYER_PRIVATE_KEY")
+          echo "address=${address}" >> "$GITHUB_OUTPUT"
+
       # Stamps the working tree: each contract gets its version, the changed ones this
       # release's, and release/addresses.json is written. main never sees that tree; it
       # reaches git only through the deploy/v<version> tag.
@@ -108,6 +121,7 @@ jobs:
         if: steps.dry.outputs.new_release_published == 'true'
         env:
           VERSION: ${{ steps.dry.outputs.new_release_version }}
+          DEPLOYER: ${{ steps.deployer.outputs.address }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           previous=()
@@ -115,7 +129,7 @@ jobs:
             previous=(--previous "$RUNNER_TEMP/previous-addresses.json")
           fi
           yarn release:build --version "$VERSION" --commit "$(git rev-parse HEAD)" \
-            "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"
+            --deployer "$DEPLOYER" "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"
           if [ "$DRY_RUN" = true ]; then
             echo "Dry run: nothing was published." >> "$GITHUB_STEP_SUMMARY"
           fi

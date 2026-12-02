@@ -72,6 +72,26 @@ describe('release workflow', () => {
     }
   })
 
+  it('shows the deployer key to one step, which hands on only the address', () => {
+    const withKey = order.filter((step) =>
+      release[step].includes('DEPLOYER_PRIVATE_KEY'),
+    )
+
+    expect(withKey).toEqual(['Derive the deployer address'])
+    expect(release['Derive the deployer address']).not.toMatch(
+      /yarn|npx|node |uses:/,
+    )
+    expect(release['Build the release']).toContain(
+      'DEPLOYER: ${{ steps.deployer.outputs.address }}',
+    )
+    expect(workflow('release.yml').match(/secrets\.\w+/g)).toEqual([
+      'secrets.GITHUB_TOKEN',
+      'secrets.DEPLOYER_PRIVATE_KEY',
+      'secrets.GITHUB_TOKEN',
+      'secrets.GITHUB_TOKEN',
+    ])
+  })
+
   it('tags the stamped source before the release exists', () => {
     expect(order.indexOf('Tag the stamped source')).toBeLessThan(
       order.indexOf('Create the draft release'),

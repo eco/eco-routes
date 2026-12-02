@@ -46,16 +46,18 @@ jobs:
           version: ${{ env.FOUNDRY_VERSION }}
 
       # Builds what a release from this pull request would contain and compares it with
-      # the latest release. The version is the placeholder, so a changed contract shows
-      # 0.0.0 and a moved create2 address is not the one the release will fix.
+      # the latest release, using that release's deployer. The version is the placeholder,
+      # so a changed contract shows 0.0.0 and a moved create2 address is not the one the
+      # release will fix. Before the first release there is nothing to compare with.
       - name: Compare with the latest release
         run: |
-          previous=()
           latest=$(git tag --list 'deploy/v*' --sort=-v:refname | head -1)
-          if [ -n "$latest" ]; then
-            git show "${latest}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
-            previous=(--previous "$RUNNER_TEMP/previous-addresses.json")
+          if [ -z "$latest" ]; then
+            echo "No release has fixed addresses yet: every instance of the next release is new." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+          git show "${latest}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
           echo "What a release from this pull request would move. Versions and moved addresses are placeholders." >> "$GITHUB_STEP_SUMMARY"
           yarn release:build --version 0.0.0 --commit "$(git rev-parse HEAD)" \
-            "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"
+            --deployer "$(jq -r .deployer "$RUNNER_TEMP/previous-addresses.json")" \
+            --previous "$RUNNER_TEMP/previous-addresses.json" --summary "$GITHUB_STEP_SUMMARY"

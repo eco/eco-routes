@@ -52,7 +52,8 @@ jobs:
           version: ${{ env.FOUNDRY_VERSION }}
 
       # Runs the release build again from the release commit and requires every published
-      # asset, and the source tagged deploy/<tag>, to be byte for byte what it produces.
+      # asset, and the source tagged deploy/<tag>, to be byte for byte what it produces. The
+      # deployer is public once released, so no key is needed here.
       - name: Rebuild and compare
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -68,7 +69,7 @@ jobs:
             previous=(--previous "$RUNNER_TEMP/previous-addresses.json")
           fi
           yarn release:build --version "${TAG#v}" --commit "$(git rev-parse HEAD)" \
-            "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"
+            --deployer "$(jq -r .deployer "$manifest")" "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"
           diff -r dist "$RUNNER_TEMP/released"
           git add contracts release/addresses.json
           test "$(git write-tree)" = "$(git rev-parse "deploy/${TAG}^{tree}")"

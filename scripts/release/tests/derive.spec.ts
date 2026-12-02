@@ -3,6 +3,7 @@ import {
   zeroAddress,
   type Abi,
   type AbiParameter,
+  type Address,
   type Hex,
 } from 'viem'
 import type { ReleaseConfig, SaltsConfig } from '../config'
@@ -80,7 +81,6 @@ const PORTAL = 'contracts/Portal.sol:Portal'
 
 const config = (): ReleaseConfig => ({
   schema: 1,
-  deployer: DEPLOYER,
   production: {
     Portal: { contract: PORTAL, args: { nativeErc20: zeroAddress } },
     IntentChainer: {
@@ -134,6 +134,7 @@ interface Change {
   salts?: SaltsConfig
   /** Contracts whose code differs from the first release, with the new code */
   code?: Record<string, Hex>
+  deployer?: string
   prefix?: string
 }
 
@@ -171,6 +172,7 @@ function release(
   )
   return deriveRelease({
     config: releaseConfig,
+    deployer: (change.deployer ?? DEPLOYER) as Address,
     salts: change.salts ?? salts(),
     version,
     contracts,
@@ -350,15 +352,23 @@ describe('deriveRelease', () => {
   })
 
   it('moves every instance when the deployer changes', () => {
-    const changed = { ...config(), deployer: zeroAddress.replace(/0$/, '2') }
     const second = release('1.1.0', first, {
-      config: changed as ReleaseConfig,
+      deployer: '0x2222222222222222222222222222222222222222',
     })
 
     expect(moved(first, second)).toEqual(Object.keys(first.production))
     expect(new Set(second.exceptions.map(({ rule }) => rule))).toEqual(
       new Set(['derivation', 'E1']),
     )
+    expect(second.deployer).toBe('0x2222222222222222222222222222222222222222')
+  })
+
+  it('refuses a missing or zero deployer', () => {
+    for (const deployer of [zeroAddress, '', '0x1234']) {
+      expect(() => release('1.0.0', undefined, { deployer })).toThrow(
+        'The deployer must be the address that deploys every instance',
+      )
+    }
   })
 
   it('refuses a salt lower than in the previous release', () => {

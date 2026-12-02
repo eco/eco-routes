@@ -44,9 +44,11 @@ Instead: stop, tell the human in plain language that this is a security fix and 
   `main` is never changed. No deploys; no npm publish. PR titles must be
   conventional commits (enforced in CI). Details: [`RELEASE.md`](./RELEASE.md).
 - `release/instances.json` (which contracts a release contains, their
-  release-time constructor arguments, the deployer) and `release/salts.json`
+  release-time constructor arguments) and `release/salts.json`
   (one number per instance) decide addresses together with the compiled
-  bytes. A change to a contract, to `foundry.toml`, to a Solidity dependency
+  bytes and the deployer. The workflow derives the deployer's address from
+  the `DEPLOYER_PRIVATE_KEY` secret of the `release` environment; it is in
+  no file. A change to a contract, to `foundry.toml`, to a Solidity dependency
   in `yarn.lock`, or to either file can move addresses in the next release;
   the `Address impact` check on a pull request shows which.
 - Never commit a real version into a contract: `main` carries `0.0.0`, and

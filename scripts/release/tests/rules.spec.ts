@@ -1,3 +1,5 @@
+import * as fs from 'fs'
+import * as path from 'path'
 import { pad, zeroAddress, type AbiParameter } from 'viem'
 import { encodeArgs } from '../args'
 import {
@@ -11,7 +13,6 @@ const DEPLOYER = '0x1111111111111111111111111111111111111111'
 
 const config = (): ReleaseConfig => ({
   schema: 1,
-  deployer: DEPLOYER,
   production: {
     Portal: {
       contract: 'contracts/Portal.sol:Portal',
@@ -88,12 +89,6 @@ function problems(
 describe('validateConfig', () => {
   it('accepts a configuration that breaks no rule', () => {
     expect(problems(() => undefined)).toBe('')
-  })
-
-  it('refuses a missing or zero deployer', () => {
-    expect(problems((c) => (c.deployer = zeroAddress))).toContain(
-      'deployer must be the address that deploys every instance',
-    )
   })
 
   it('refuses an instance without a salts entry, and an entry without an instance', () => {
@@ -344,5 +339,20 @@ describe('encodeArgs', () => {
         { addresses: {}, self: SELF_ADDRESS },
       ),
     ).toThrow('@self cannot fill a uint256')
+  })
+})
+
+describe('the release configuration of this repository', () => {
+  const read = (file: string) =>
+    JSON.parse(
+      fs.readFileSync(path.join(__dirname, '../../../release', file), 'utf8'),
+    )
+
+  // The pull request check cannot build a release before the first one exists,
+  // so this is what catches a broken rule in a change to either file.
+  it('breaks no rule', () => {
+    expect(() =>
+      validateConfig(read('instances.json'), read('salts.json')),
+    ).not.toThrow()
   })
 })

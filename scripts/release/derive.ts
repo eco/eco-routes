@@ -11,8 +11,10 @@ import {
   concat,
   encodeAbiParameters,
   getAddress,
+  isAddress,
   keccak256,
   slice,
+  zeroAddress,
   stringToHex,
   type Abi,
   type Address,
@@ -116,6 +118,11 @@ export interface DeriveInput {
   config: ReleaseConfig
   salts: SaltsConfig
   version: string
+  /**
+   * The one account that deploys every instance. It is not in the repository:
+   * the release workflow derives it from the key the deployment signs with.
+   */
+  deployer: Address
   /** By `<source path>:<contract name>` */
   contracts: Record<string, ContractBuild>
   previous?: AddressesFile
@@ -255,7 +262,7 @@ function deriveRecord(
         DERIVATION_DOMAIN,
         ENVIRONMENT,
         name,
-        config.deployer,
+        input.deployer,
         CREATEX.address,
         prefix,
         build.placeholderCodeHash,
@@ -282,7 +289,7 @@ function deriveRecord(
     kind === 'create2'
       ? keccak256(concat([build.creationCode, encode()]))
       : undefined
-  const ground = grind(config.deployer, identity, prefix, (guarded) =>
+  const ground = grind(input.deployer, identity, prefix, (guarded) =>
     initCodeHash
       ? create2Address(guarded, initCodeHash)
       : create3Address(guarded),
@@ -389,6 +396,15 @@ function exceptionsSince(
   })
 }
 
+/** Throws unless this can be the account that deploys every instance */
+export function assertDeployer(deployer: string): void {
+  if (!isAddress(deployer) || deployer === zeroAddress) {
+    throw new Error(
+      `The deployer must be the address that deploys every instance, not ${deployer}`,
+    )
+  }
+}
+
 /**
  * The version each contract carries in this release: the one it had if its
  * bytes did not change, else this release's.
@@ -414,6 +430,7 @@ export function codeVersions(
 export function deriveRelease(input: DeriveInput): AddressesFile {
   const { config, salts, previous } = input
   validateConfig(config, salts)
+  assertDeployer(input.deployer)
 
   const addresses: Record<string, Address> = {}
   const derived: AddressesFile['production'] = {}
@@ -436,7 +453,7 @@ export function deriveRelease(input: DeriveInput): AddressesFile {
     schema: 1,
     version: input.version,
     previousVersion: previous?.version ?? null,
-    deployer: config.deployer,
+    deployer: input.deployer,
     createx: CREATEX.address,
     vanityPrefix: input.prefix ?? VANITY_PREFIX,
     production,

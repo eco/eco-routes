@@ -6,7 +6,6 @@
  * - release/salts.json: one number per instance. Raising it gives that
  *   instance a new address in the next release.
  */
-import { isAddress, zeroAddress, type Address } from 'viem'
 
 /** A constructor argument as written in release/instances.json */
 export type ArgValue =
@@ -27,8 +26,6 @@ export interface InstanceConfig {
 
 export interface ReleaseConfig {
   schema: 1
-  /** The one account that deploys every instance; every address depends on it */
-  deployer: Address
   /** Interfaces whose ABI is released for integrators, like `contract` */
   interfaces?: string[]
   production: Record<string, InstanceConfig>
@@ -273,11 +270,6 @@ export function configProblems(
 
   if (config.schema !== 1) problems.push('release/instances.json: schema is 1')
   if (salts.schema !== 1) problems.push('release/salts.json: schema is 1')
-  if (!isAddress(config.deployer) || config.deployer === zeroAddress) {
-    problems.push(
-      'release/instances.json: deployer must be the address that deploys every instance',
-    )
-  }
   for (const contract of config.interfaces ?? []) {
     if (!isContractId(contract)) {
       problems.push(

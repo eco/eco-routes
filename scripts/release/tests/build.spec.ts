@@ -10,6 +10,7 @@ jest.setTimeout(180_000)
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'project')
 const COMMIT = '1111111111111111111111111111111111111111'
+const DEPLOYER = '0x1111111111111111111111111111111111111111'
 const CONTRACTS = ['Portal', 'HyperProver', 'AggregatorProver']
 
 const roots: string[] = []
@@ -40,6 +41,7 @@ function build(
     rootDir: root,
     version,
     commit: COMMIT,
+    deployer: DEPLOYER,
     previous,
     prefix: 'e',
   })
@@ -120,7 +122,7 @@ describe('buildRelease', () => {
       version: '1.0.0',
       previousVersion: null,
       source: { commit: COMMIT, deployTag: 'deploy/v1.0.0' },
-      deployer: '0x1111111111111111111111111111111111111111',
+      deployer: DEPLOYER,
       factories: {
         createx: { address: '0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed' },
       },
@@ -238,6 +240,24 @@ describe('buildRelease', () => {
     expect(() => build(firstRoot, '1.1.0', first.addresses)).toThrow(
       'contracts/Portal.sol: version() is 1.0.0, not the placeholder 0.0.0',
     )
+  })
+
+  it('refuses a missing deployer before it changes the source', () => {
+    const root = checkout()
+
+    expect(() =>
+      buildRelease({
+        rootDir: root,
+        version: '1.0.0',
+        commit: COMMIT,
+        deployer: '0x0000000000000000000000000000000000000000',
+      }),
+    ).toThrow('The deployer must be the address that deploys every instance')
+    expect(versions(root)).toEqual({
+      Portal: '0.0.0',
+      HyperProver: '0.0.0',
+      AggregatorProver: '0.0.0',
+    })
   })
 
   it('refuses other compiler settings', () => {

@@ -1,6 +1,5 @@
 {
   "schema": 1,
-  "deployer": "0x0000000000000000000000000000000000000000",
   "interfaces": [
     "contracts/interfaces/IPortal.sol:IPortal",
     "contracts/interfaces/IProver.sol:IProver",

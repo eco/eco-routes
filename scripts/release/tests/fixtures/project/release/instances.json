@@ -1,6 +1,5 @@
 {
   "schema": 1,
-  "deployer": "0x1111111111111111111111111111111111111111",
   "interfaces": ["contracts/IPortal.sol:IPortal"],
   "production": {
     "Portal": {

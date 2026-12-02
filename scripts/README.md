@@ -139,7 +139,8 @@ Operational scripts for the Eco-Routes protocol.
   checkout:
 
   ```bash
-  yarn release:build --version 2.13.0 --commit "$(git rev-parse HEAD)"
+  yarn release:build --version 2.13.0 --commit "$(git rev-parse HEAD)" \
+    --deployer <address of the account that deploys>
   ```
 
 - `tron/` — TRON deployment and E2E scripts (in active development).
