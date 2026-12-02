@@ -37,7 +37,7 @@ Use the `Release` workflow. Do not build a parallel manual pipeline.
 ## Before anything
 
 1. Confirm the checkout is `eco/eco-routes`: `git remote get-url origin`.
-2. Record the branch and full commit (`git rev-parse HEAD`). Use `main` for the current line, or `releases/<major>.<minor>.x` for an older line only after it meets [the release requirements](../../RELEASE.md#patching-an-earlier-line).
+2. Record the branch and full commit (`git rev-parse HEAD`). Use `main` for a new minor or major line. For a patch, use `releases/<major>.<minor>.x` if it exists, otherwise use `main` only for its current tagged line. See [the release requirements](../../RELEASE.md#patching-an-earlier-line).
 3. Read `RELEASE.md` at that commit.
 4. Fetch tags: `git fetch --tags origin`. List `git tag --list 'v*' 'deploy/v*'`.
 5. Read the commits since the last `v` tag. semantic-release computes the version from them: `fix:` gives a patch, `feat:` a minor, `BREAKING CHANGE` a major. Do not choose the version by hand.
@@ -121,38 +121,39 @@ gh workflow run release.yml --repo eco/eco-routes --ref "$WORKFLOW_REF" \
   -f dry_run=false -f commit="$REVIEWED_SHA" -f digest="$REVIEWED_DIGEST"
 ```
 
-The build checks the remote branch before computing a version. After approval, the publish job rechecks the branch and verifies the candidate digest before pushing any tag. Do a new dry run if either differs.
+The build checks the remote branch before computing a version and checks patch ownership before building. After approval, the publish job verifies the digest and rechecks the branch and patch owner before pushing any tag. Do a new dry run if the candidate or owning branch changes. A retry with matching source and stamped deploy tags can finish the original release.
 
 A real run does these steps in order:
 
-| Step       | What happens                                                                                                     |
-| ---------- | ---------------------------------------------------------------------------------------------------------------- |
-| Preflight  | Checks the remote SHA before versioning, then checks the compiler and prior release                              |
-| Version    | Locked semantic-release computes the next version and release notes without remote write access                  |
-| Build      | `yarn release:build` uses public `DEPLOYER_ADDRESS` to fix addresses, stamp contracts and write `dist/`          |
-| Approval   | A reviewer approves the `release` publish job; it checks the digest and the remote SHA                           |
-| Deploy tag | Pushes `deploy/v<version>`                                                                                       |
-| Attest     | Each asset gets a GitHub build attestation                                                                       |
-| Draft      | The publish job verifies or creates `v<version>` and uploads any missing draft assets                            |
-| Publish    | Compares every uploaded asset with `dist/`. Publishes the draft or leaves a matching published release unchanged |
-| Branch     | Creates `releases/<major>.<minor>.x` if missing. Existing branches advance only via reviewed PRs                 |
+| Step       | What happens                                                                                                                |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Preflight  | Checks the remote SHA before versioning, then checks the compiler and prior release                                         |
+| Version    | Locked semantic-release computes the next version and release notes without remote write access                             |
+| Build      | `yarn release:build` uses public `DEPLOYER_ADDRESS` to fix addresses, stamp contracts and write `dist/`                     |
+| Approval   | A reviewer approves the `release` publish job; it checks the digest and the remote SHA                                      |
+| Deploy tag | Pushes `deploy/v<version>`                                                                                                  |
+| Attest     | Each asset gets a GitHub build attestation                                                                                  |
+| Draft      | The publish job verifies or creates `v<version>` and uploads any missing draft assets                                       |
+| Publish    | Compares every uploaded asset with `dist/`. Publishes the draft or leaves a matching published release unchanged            |
+| Branch     | When `main` advances a line, creates the superseded pipeline line's branch at its previous published version tag if missing |
 
 Record the run URL and its commit. Do not publish by hand beside a running workflow. Workflow success alone is not proof of the release. Do the checks below.
 
 ## After publishing
 
 Set `VERSION` to the published version without `v`. Use a fresh `EVIDENCE_DIR`.
+For a `main` release that advances the line, set `PREVIOUS_VERSION` from the manifest's non-null `.previousVersion`.
 
-| Check                                                 | Command                                                                                                                                                       | Expected                              |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| Both tags exist                                       | `git ls-remote origin "refs/tags/v${VERSION}" "refs/tags/deploy/v${VERSION}"`                                                                                 | Two lines                             |
-| Deploy tag is a child of the released commit          | `git rev-parse "deploy/v${VERSION}^" "v${VERSION}^{commit}"`                                                                                                  | Two equal hashes                      |
-| Release is published                                  | `gh release view "v${VERSION}" --repo eco/eco-routes --json tagName,isDraft,url,assets`                                                                       | `isDraft` is `false`                  |
-| Assets match their hashes                             | `gh release download "v${VERSION}" --repo eco/eco-routes --dir "$EVIDENCE_DIR/released"`, then `(cd "$EVIDENCE_DIR/released" && shasum -a 256 -c SHA256SUMS)` | Every file `OK`                       |
-| Manifest names the released commit                    | `jq -r .source.commit "$EVIDENCE_DIR/released/release-manifest.json"`                                                                                         | The hash of `v${VERSION}^{commit}`    |
-| Assets equal the reviewed dry run                     | `diff -r "$EVIDENCE_DIR/dry-run/dist" "$EVIDENCE_DIR/released"`                                                                                               | No output                             |
-| Each asset is attested on the reviewed release branch | `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml --source-ref "refs/heads/$WORKFLOW_REF"`  | Verification succeeds for every asset |
-| Maintenance branch exists                             | `git ls-remote origin "refs/heads/releases/${VERSION%.*}.x"`                                                                                                  | One line                              |
+| Check                                                                      | Command                                                                                                                                                       | Expected                                            |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Both tags exist                                                            | `git ls-remote origin "refs/tags/v${VERSION}" "refs/tags/deploy/v${VERSION}"`                                                                                 | Two lines                                           |
+| Deploy tag is a child of the released commit                               | `git rev-parse "deploy/v${VERSION}^" "v${VERSION}^{commit}"`                                                                                                  | Two equal hashes                                    |
+| Release is published                                                       | `gh release view "v${VERSION}" --repo eco/eco-routes --json tagName,isDraft,url,assets`                                                                       | `isDraft` is `false`                                |
+| Assets match their hashes                                                  | `gh release download "v${VERSION}" --repo eco/eco-routes --dir "$EVIDENCE_DIR/released"`, then `(cd "$EVIDENCE_DIR/released" && shasum -a 256 -c SHA256SUMS)` | Every file `OK`                                     |
+| Manifest names the released commit                                         | `jq -r .source.commit "$EVIDENCE_DIR/released/release-manifest.json"`                                                                                         | The hash of `v${VERSION}^{commit}`                  |
+| Assets equal the reviewed dry run                                          | `diff -r "$EVIDENCE_DIR/dry-run/dist" "$EVIDENCE_DIR/released"`                                                                                               | No output                                           |
+| Each asset is attested on the reviewed release branch                      | `gh attestation verify <asset> --repo eco/eco-routes --signer-workflow eco/eco-routes/.github/workflows/release.yml --source-ref "refs/heads/$WORKFLOW_REF"`  | Verification succeeds for every asset               |
+| Superseded pipeline line has a branch (only when `main` advances the line) | `git ls-remote origin "refs/heads/releases/${PREVIOUS_VERSION%.*}.x"`                                                                                         | One exact ref. An existing branch is left untouched |
 
 The published asset set is in the table "What gets published" of `RELEASE.md`. Only the contracts named in `release/instances.json` are published.
 
@@ -218,7 +219,7 @@ existing version.
 
 For orphaned tags, expired artifacts, or `starter` draft assets, follow [When a run fails](../../RELEASE.md#when-a-run-fails).
 
-A maintenance release requires branch protection, environment access, a previous pipeline release on that line, and a newer release line on `main`. Use `main` for patches to the current line.
+A maintenance release requires branch protection, environment access, and a previous pipeline release on its line. Operators can cut the branch at the latest published tag before `main` advances. Merge reviewed fixes only and forward-port them to `main`. If automatic branch creation stops on an unpublished previous tag, cut from the last published pipeline tag and retry.
 
 Get explicit authorization before retrying publication or changing any release, tag or branch by hand.
 
@@ -229,6 +230,7 @@ Errors that stop a run before it publishes anything:
 | `A release needs v2.12.0 or later reachable from this branch`                  | The version was computed from the legacy tags. Do not release from this branch state.   |
 | `Tag v<version> already exists and is not part of this branch's history`       | The version is taken elsewhere.                                                         |
 | `deploy/v<last> does not exist, but other deploy tags do`                      | The previous release has no deploy tag. Continuing would move every address.            |
+| `Maintenance releases need the pipeline baseline deploy/v<last>`               | The maintenance branch cannot release without the prior addresses on its line.          |
 | `version() is <x>, not the placeholder 0.0.0`                                  | The source is stamped. A release is built from unstamped source.                        |
 | `was compiled with solc ...`                                                   | The compiler or its settings differ from the pinned ones.                               |
 | `needs a linked library`                                                       | The address derivation does not cover linked libraries.                                 |

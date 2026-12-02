@@ -6,8 +6,13 @@ import semanticRelease from "semantic-release"
 
 const { GITHUB_OUTPUT, GITHUB_REF, GITHUB_REPOSITORY, RUNNER_TEMP } =
   process.env
-if (!GITHUB_REF.startsWith("refs/heads/")) {
-  throw new Error("Select a release branch, not a tag")
+const branch = GITHUB_REF.slice("refs/heads/".length)
+const maintenance =
+  /^refs\/heads\/releases\/((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\.x$/.exec(
+    GITHUB_REF,
+  )
+if (GITHUB_REF !== "refs/heads/main" && !maintenance) {
+  throw new Error("Select main or a releases/<major>.<minor>.x branch")
 }
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim()
@@ -37,13 +42,31 @@ try {
     GIT_CONFIG_KEY_0: `url.${pathToFileURL(mirror).href}.insteadOf`,
     GIT_CONFIG_VALUE_0: repositoryUrl,
   })
-  const result = await semanticRelease({ dryRun: true, repositoryUrl })
+  // A normal release branch lets semantic-release plan a hotfix before main leaves its line.
+  const result = await semanticRelease({
+    dryRun: true,
+    repositoryUrl,
+    ...(maintenance && { branches: [branch] }),
+  })
   if (result?.nextRelease) {
     const { version, notes } = result.nextRelease
-    appendFileSync(
-      GITHUB_OUTPUT,
-      `version=${version}\nprevious=${result.lastRelease.version ?? ""}\n`,
-    )
+    const previous = result.lastRelease.version ?? ""
+    if (maintenance) {
+      const line = maintenance[1]
+      const releaseLine = (tag) => tag.slice(0, tag.lastIndexOf("."))
+      if (!/^\d+\.\d+\.\d+$/.test(previous) || releaseLine(previous) !== line) {
+        throw new Error(
+          `A maintenance release needs a reachable v${line}.Z tag on its line`,
+        )
+      }
+      if (
+        result.nextRelease.type !== "patch" ||
+        releaseLine(version) !== line
+      ) {
+        throw new Error(`${branch} can only publish patches on ${line}.x`)
+      }
+    }
+    appendFileSync(GITHUB_OUTPUT, `version=${version}\nprevious=${previous}\n`)
     writeFileSync(join(RUNNER_TEMP, "candidate", "notes.md"), notes)
   }
 } finally {

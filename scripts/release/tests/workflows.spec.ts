@@ -154,9 +154,46 @@ describe('release workflow', () => {
     }
   })
 
-  it.each(['main', 'releases/2.12.x'])(
-    'plans a patch from %s even when Git defaults to master',
-    (branch) => {
+  it.each([
+    {
+      branch: 'main',
+      baseline: 'v2.13.0',
+      change: 'feat: release',
+      next: '2.14.0',
+    },
+    {
+      branch: 'releases/2.13.x',
+      baseline: 'v2.13.0',
+      change: 'fix: release',
+      next: '2.13.1',
+    },
+    {
+      branch: 'releases/2.13.x',
+      baseline: 'v2.13.0',
+      change: 'feat: release',
+      error: 'only publish patches',
+    },
+    {
+      branch: 'releases/2.13.x',
+      baseline: 'v2.13.0',
+      change: 'feat: release\n\nBREAKING CHANGE: remove old API',
+      error: 'only publish patches',
+    },
+    {
+      branch: 'releases/2.13.x',
+      baseline: 'v2.12.0',
+      change: 'fix: release',
+      error: 'reachable',
+    },
+    {
+      branch: 'releases/2.13.x',
+      baseline: null,
+      change: 'fix: release',
+      error: 'reachable',
+    },
+  ])(
+    'plans $change on $branch from $baseline even when Git defaults to master',
+    ({ branch, baseline, change, next, error }) => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-plan-'))
       const git = (...args: string[]) =>
         execFileSync('git', args, { cwd: root, stdio: 'ignore' })
@@ -176,7 +213,7 @@ describe('release workflow', () => {
           '-qm',
           'chore: baseline',
         )
-        git('tag', 'v2.12.0')
+        if (baseline) git('tag', baseline)
         const commit = (message: string) =>
           git(
             '-c',
@@ -188,14 +225,9 @@ describe('release workflow', () => {
             message,
             '--allow-empty',
           )
-        if (branch !== 'main') {
-          git('branch', branch)
-          commit('feat: next release line')
-          git('tag', 'v2.13.0')
-          git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-          git('switch', '-q', branch)
-        }
-        commit('fix: release')
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        if (branch !== 'main') git('switch', '-qc', branch)
+        commit(change)
         git('update-ref', `refs/remotes/origin/${branch}`, 'HEAD')
         const config = path.join(root, 'gitconfig')
         const output = path.join(root, 'output')
@@ -217,9 +249,88 @@ describe('release workflow', () => {
             encoding: 'utf8',
           },
         )
-        if (plan.status !== 0) throw new Error(`${plan.stdout}\n${plan.stderr}`)
-        expect(fs.readFileSync(output, 'utf8')).toBe(
-          'version=2.12.1\nprevious=2.12.0\n',
+        if (error) {
+          expect(plan.status).not.toBe(0)
+          expect(plan.stderr).toContain(error)
+          expect(fs.existsSync(output)).toBe(false)
+        } else {
+          if (plan.status !== 0)
+            throw new Error(`${plan.stdout}\n${plan.stderr}`)
+          expect(fs.readFileSync(output, 'utf8')).toBe(
+            `version=${next}\nprevious=${baseline?.slice(1)}\n`,
+          )
+        }
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each([
+    ['absent', 'main', '2.13.1', 0, 0],
+    ['tail', 'main', '2.13.1', 0, 0],
+    ['owned', 'main', '2.13.1', 1, 1],
+    ['owned', 'main', '2.14.0', 0, 0],
+    ['owned', 'releases/2.13.x', '2.13.1', 0, 0],
+    ['collision', 'releases/2.13.x', '2.13.1', 1, 1],
+    ['retry', 'main', '2.13.1', 1, 0],
+    ['network', 'main', '2.13.1', 42, 42],
+  ])(
+    'checks patch ownership and version collisions (%s, %s, %s)',
+    (state, branch, version, preflightStatus, publishStatus) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-ownership-'))
+      try {
+        fs.writeFileSync(
+          path.join(root, 'forge'),
+          '#!/bin/bash\necho "Version: 1.5.1"\n',
+          { mode: 0o755 },
+        )
+        fs.writeFileSync(
+          path.join(root, 'git'),
+          `#!/bin/bash
+case "$1" in
+  rev-parse) echo reviewed ;;
+  ls-remote)
+    [ "$TEST_STATE" != network ] || exit 42
+    for ref in "\${@:3}"; do
+      case "$ref:$TEST_STATE" in
+        "$GITHUB_REF:"*) printf 'reviewed\\t%s\\n' "$ref" ;;
+        "refs/heads/releases/2.13.x:owned"|"refs/heads/releases/2.13.x:retry")
+          printf 'hotfix\\t%s\\n' "$ref" ;;
+        "refs/heads/releases/2.13.x:tail")
+          printf 'wrong\\trefs/heads/not-the/refs/heads/releases/2.13.x\\n' ;;
+        "refs/tags/v$VERSION:collision") printf 'other\\t%s\\n' "$ref" ;;
+        "refs/tags/v$VERSION:retry") printf 'reviewed\\t%s\\n' "$ref" ;;
+        "refs/tags/deploy/v$VERSION:retry") printf 'stamped\\t%s\\n' "$ref" ;;
+      esac
+    done ;;
+  *) exit 43 ;;
+esac
+`,
+          { mode: 0o755 },
+        )
+        const dist = path.join(root, 'candidate', 'dist')
+        fs.mkdirSync(dist, { recursive: true })
+        fs.writeFileSync(
+          path.join(dist, 'release-manifest.json'),
+          JSON.stringify({
+            version,
+            previousVersion: '2.13.0',
+            source: { commit: 'reviewed' },
+          }),
+        )
+        const env = {
+          PATH: `${root}:${process.env.PATH}`,
+          RUNNER_TEMP: root,
+          GITHUB_REF: `refs/heads/${branch}`,
+          FOUNDRY_VERSION: 'v1.5.1',
+          VERSION: version,
+          LAST: '2.13.0',
+          TEST_STATE: state,
+        }
+        expect(run('Preflight', root, env).status).toBe(preflightStatus)
+        expect(run('Recheck the publish ref', root, env).status).toBe(
+          publishStatus,
         )
       } finally {
         fs.rmSync(root, { recursive: true, force: true })
@@ -315,9 +426,18 @@ esac
     },
   )
 
-  it.each(['missing', 'current', 'older'])(
-    'only creates a maintenance branch when it is missing (%s)',
-    (state) => {
+  it.each([
+    ['missing', 'main', '2.14.0', '2.13.2', 0],
+    ['older', 'main', '2.14.0', '2.13.2', 0],
+    ['missing', 'main', '2.13.3', '2.13.2', 0],
+    ['missing', 'main', '2.14.0', null, 0],
+    ['missing', 'releases/2.13.x', '2.13.3', '2.13.2', 0],
+    ['draft', 'main', '2.14.0', '2.13.2', 1],
+    ['unpublished', 'main', '2.14.0', '2.13.2', 1],
+    ['network', 'main', '2.14.0', '2.13.2', 42],
+  ])(
+    'freezes only a missing superseded pipeline line (%s, %s, %s, %s)',
+    (state, branch, version, previousVersion, status) => {
       const root = fs.mkdtempSync(
         path.join(os.tmpdir(), 'release-maintenance-'),
       )
@@ -328,10 +448,10 @@ esac
 case "$1" in
   ls-remote)
     case "$TEST_STATE" in
-      current) printf 'reviewed\\trefs/heads/releases/2.13.x\\n' ;;
       older) printf 'older\\trefs/heads/releases/2.13.x\\n' ;;
+      network) exit 42 ;;
     esac ;;
-  rev-parse) echo reviewed ;;
+  rev-parse) [ "$2" = 'refs/tags/v2.13.2^{commit}' ] && echo previous ;;
   *) exit 42 ;;
 esac
 `,
@@ -340,22 +460,37 @@ esac
         fs.writeFileSync(
           path.join(root, 'gh'),
           `#!/bin/bash
+if [ "$2" = --paginate ]; then
+  case "$TEST_STATE" in
+    draft) echo true ;;
+    unpublished) ;;
+    *) echo false ;;
+  esac
+  exit
+fi
 printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
 `,
           { mode: 0o755 },
+        )
+        const dist = path.join(root, 'candidate', 'dist')
+        fs.mkdirSync(dist, { recursive: true })
+        fs.writeFileSync(
+          path.join(dist, 'release-manifest.json'),
+          JSON.stringify({ previousVersion }),
         )
         const result = run('Create the maintenance branch', root, {
           RUNNER_TEMP: root,
           PATH: `${root}:${process.env.PATH}`,
           GITHUB_REPOSITORY: 'eco/eco-routes',
-          VERSION: '2.13.1',
+          GITHUB_REF: `refs/heads/${branch}`,
+          VERSION: version,
           TEST_STATE: state,
         })
-        expect(result.status).toBe(0)
+        expect(result.status).toBe(status)
         const created = path.join(root, 'created')
-        if (state === 'missing') {
+        if (state === 'missing' && previousVersion && version === '2.14.0') {
           expect(fs.readFileSync(created, 'utf8')).toContain(
-            'ref=refs/heads/releases/2.13.x\n-f\nsha=reviewed\n',
+            'ref=refs/heads/releases/2.13.x\n-f\nsha=previous\n',
           )
         } else {
           expect(fs.existsSync(created)).toBe(false)
@@ -375,11 +510,42 @@ printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
     )
   })
 
-  it('refuses to treat every instance as new once another deploy tag exists', () => {
-    expect(release["Load the previous release's addresses"]).toMatch(
-      /elif \[ -n "\$\(git for-each-ref --exclude="refs\/tags\/deploy\/v\$\{VERSION\}" 'refs\/tags\/deploy\/v\*'\)" \]; then\n\s+echo "::error::.*\n\s+exit 1/,
-    )
-  })
+  it.each([
+    ['main', false, 0],
+    ['main', true, 1],
+    ['releases/2.13.x', false, 1],
+  ])(
+    'enforces the deploy baseline (%s, other tags: %s)',
+    (branch, hasOther, status) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-baseline-'))
+      try {
+        const git = (...args: string[]) =>
+          execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+        git('init', '-q')
+        git(
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.com',
+          'commit',
+          '-qm',
+          'baseline',
+          '--allow-empty',
+        )
+        git('tag', 'deploy/v2.13.1') // Candidate deploy tag alone does not count on retry.
+        if (hasOther) git('tag', 'deploy/v2.12.0')
+        const result = run("Load the previous release's addresses", root, {
+          GITHUB_REF: `refs/heads/${branch}`,
+          RUNNER_TEMP: root,
+          VERSION: '2.13.1',
+          LAST: '2.13.0',
+        })
+        expect(result.status).toBe(status)
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
 })
 
 describe('workflows that rebuild a release', () => {

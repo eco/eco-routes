@@ -9,8 +9,8 @@ version, and its address on every chain. It deploys nothing.
 
 ## How to release
 
-1. Open **Actions → Release → Run workflow**. Select `main` for the current
-   line, or an [eligible maintenance branch](#patching-an-earlier-line).
+1. Open **Actions → Release → Run workflow**. Select `main` for a new release
+   line, or use the branch that [owns patches for this line](#patching-an-earlier-line).
    Leave `dry_run` ticked. The build needs no approval or write permissions.
 2. Confirm the deployer matches the intended wallet. Review the addresses and
    changes. The `release-v<version>-dry-run` artifact has the assets under `dist/`.
@@ -35,7 +35,7 @@ next version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major).
 | Attest     | Each asset gets a GitHub build attestation                                                                                           | Skipped                 |
 | Draft      | The publish job tags `v<version>` and creates a draft GitHub release with the verified assets                                        | Skipped                 |
 | Publish    | The draft's assets are compared byte for byte with `dist/`, then the release is published                                            | Skipped                 |
-| Branch     | Creates `releases/<major>.<minor>.x` at the release commit if missing; leaves an existing branch untouched                           | Skipped                 |
+| Branch     | On a new `main` line, creates the previous pipeline line's maintenance branch at its published version tag if missing                | Skipped                 |
 
 `main` is never changed. The stamped source reaches git only through the
 `deploy/v<version>` tag, whose parent is the released commit.
@@ -191,18 +191,28 @@ If the candidate artifact has expired, the workflow cannot resume that run.
 
 ## Patching an earlier line
 
-Each published release creates `releases/<major>.<minor>.x` at the release
-commit if it does not exist. The job never updates an existing branch.
+`main` can publish a minor or major release. It can also publish a patch of
+its last tagged line until `refs/heads/releases/<major>.<minor>.x` exists.
+After that, only that maintenance branch can publish patches for the line,
+even if `main` has not published a newer line yet.
 
-- Before releasing from a maintenance branch, protect its workflow changes
-  with a ruleset and explicitly allow that branch in the `release` environment.
-  Keep automatic branch creation allowed. Do not grant Actions a ruleset bypass.
-- semantic-release allows a maintenance patch only after `main` publishes a
-  newer line. Patch the current line from `main`. The earlier line must
-  already have a pipeline release with a `deploy/v<version>` baseline.
+- To cut a maintenance branch early, create `releases/<major>.<minor>.x` at
+  the latest published `v<version>` tag for the line. Protect workflow changes
+  with a ruleset and allow the branch in the `release` environment before use.
+  Merge only fixes through reviewed PRs and forward-port those fixes to `main`.
+  A release needs a reachable version tag on the branch's line and its
+  `deploy/v<version>` address baseline. Feature and breaking bumps are rejected.
+- When `main` publishes a newer line, the workflow creates the superseded
+  line's branch at the previous published `v<version>` tag if the branch is
+  missing. An existing branch is never updated. A patch, a maintenance
+  release, and the first pipeline release create no maintenance branch.
+  Allow branch creation without granting Actions a ruleset bypass.
+- If the previous pipeline tag points to a draft or an unpublished release,
+  automatic branch creation stops. Cut the branch from the last published
+  pipeline tag on that line, then retry the failed job.
 - If the branch lacks the latest release tag from its line, bring the tagged
-  commit into the branch through a reviewed PR. Preserve tag ancestry; do
-  not squash the sync PR.
+  commit into it through a reviewed PR. Preserve tag ancestry; do not squash
+  the sync PR.
 
 ## One-time setup
 

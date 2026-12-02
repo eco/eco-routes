@@ -22,14 +22,14 @@ Set `VERSION` to the version without `v`. Set `WORKFLOW_REF` to the short branch
 
 ### Source and tags
 
-| Command                                                                       | What it proves                                                                                               |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `git rev-parse "v${VERSION}^{commit}"`                                        | The released commit                                                                                          |
-| `git rev-parse "deploy/v${VERSION}"`                                          | The commit that holds the stamped source                                                                     |
-| `git rev-parse "deploy/v${VERSION}^"`                                         | The deploy commit's parent. It must equal the released commit                                                |
-| `git diff --stat "v${VERSION}^{commit}" "deploy/v${VERSION}"`                 | What the deploy commit changed. Expect only version literals under `contracts/` and `release/addresses.json` |
-| `git ls-remote origin "refs/tags/v${VERSION}" "refs/tags/deploy/v${VERSION}"` | Both tags exist on the remote, not only locally                                                              |
-| `git ls-remote origin "refs/heads/releases/${VERSION%.*}.x"`                  | The maintenance branch exists                                                                                |
+| Command                                                                       | What it proves                                                                                                     |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `git rev-parse "v${VERSION}^{commit}"`                                        | The released commit                                                                                                |
+| `git rev-parse "deploy/v${VERSION}"`                                          | The commit that holds the stamped source                                                                           |
+| `git rev-parse "deploy/v${VERSION}^"`                                         | The deploy commit's parent. It must equal the released commit                                                      |
+| `git diff --stat "v${VERSION}^{commit}" "deploy/v${VERSION}"`                 | What the deploy commit changed. Expect only version literals under `contracts/` and `release/addresses.json`       |
+| `git ls-remote origin "refs/tags/v${VERSION}" "refs/tags/deploy/v${VERSION}"` | Both tags exist on the remote, not only locally                                                                    |
+| `git ls-remote origin "refs/heads/releases/${PREVIOUS_VERSION%.*}.x"`         | If `main` advanced from a prior pipeline release, that line has a branch. Set `PREVIOUS_VERSION` from the manifest |
 
 ### Release and assets
 

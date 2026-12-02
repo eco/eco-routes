@@ -37,6 +37,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout code
@@ -108,7 +109,17 @@ jobs:
           # semantic-release only sees tags reachable from this branch. A tag for this
           # version anywhere else means the version is taken.
           ref="refs/tags/v${VERSION}"
-          existing=$(git ls-remote origin "$ref" | awk -v ref="$ref" '$2 == ref { print $1 }')
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "${VERSION%.*}" = "${LAST%.*}" ]; then
+            owner_ref="refs/heads/releases/${LAST%.*}.x"
+            refs=$(git ls-remote origin "$ref" "$owner_ref")
+            if awk -v ref="$owner_ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$refs"; then
+              echo "::error::${owner_ref#refs/heads/} owns patches on this line. Release the fix there."
+              exit 1
+            fi
+          else
+            refs=$(git ls-remote origin "$ref")
+          fi
+          existing=$(awk -v ref="$ref" '$2 == ref { print $1 }' <<< "$refs")
           if [ -n "$existing" ]; then
             echo "::error::Tag v${VERSION} already exists and is not part of this branch's history."
             exit 1
@@ -127,6 +138,10 @@ jobs:
         run: |
           if git rev-parse -q --verify "refs/tags/deploy/v${LAST}" > /dev/null; then
             git show "deploy/v${LAST}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
+            test "$(jq -er .version "$RUNNER_TEMP/previous-addresses.json")" = "$LAST"
+          elif [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Maintenance releases need the pipeline baseline deploy/v${LAST}."
+            exit 1
           elif [ -n "$(git for-each-ref --exclude="refs/tags/deploy/v${VERSION}" 'refs/tags/deploy/v*')" ]; then
             echo "::error::deploy/v${LAST} does not exist, but other deploy tags do."
             exit 1
@@ -181,6 +196,7 @@ jobs:
       attestations: write
     env:
       VERSION: ${{ needs.build.outputs.version }}
+      LAST: ${{ needs.build.outputs.previous }}
     steps:
       - name: Checkout the reviewed commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -215,8 +231,13 @@ jobs:
       - name: Recheck the publish ref
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$LAST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           manifest="$RUNNER_TEMP/candidate/dist/release-manifest.json"
           test "$(jq -er .version "$manifest")" = "$VERSION"
+          previous=$(jq -r '.previousVersion // ""' "$manifest")
+          if [ -n "$previous" ]; then
+            test "$previous" = "$LAST"
+          fi
           head=$(git rev-parse HEAD)
           test "$(jq -er .source.commit "$manifest")" = "$head"
           version_ref="refs/tags/v${VERSION}"
@@ -235,6 +256,14 @@ jobs:
             if [ "$remote_commit" != "$head" ]; then
               echo "::error::Remote branch moved during approval. Review a fresh dry run."
               exit 1
+            fi
+            if [ "$GITHUB_REF" = refs/heads/main ] && [ "${VERSION%.*}" = "${LAST%.*}" ]; then
+              owner_ref="refs/heads/releases/${LAST%.*}.x"
+              owners=$(git ls-remote origin "$owner_ref")
+              if awk -v ref="$owner_ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$owners"; then
+                echo "::error::${owner_ref#refs/heads/} now owns patches on this line. Release the fix there."
+                exit 1
+              fi
             fi
           fi
 
@@ -316,18 +345,25 @@ jobs:
           diff -r "$candidate/dist" "$downloaded"
           gh release edit "$tag" --draft=false
 
-      # Existing maintenance branches require a reviewed PR. Use GitHub's
-      # create-ref endpoint so a concurrent creation cannot become an update.
+      # Freeze only the superseded pipeline line, without updating an existing ref.
       - name: Create the maintenance branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          branch="releases/${VERSION%.*}.x"
-          ref="refs/heads/${branch}"
-          head=$(git rev-parse HEAD)
-          tip=$(git ls-remote origin "$ref" | awk -v ref="$ref" '$2 == ref { print $1 }')
-          if [ -z "$tip" ]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$head" --jq .ref
-          elif [ "$tip" != "$head" ]; then
-            echo "::notice::${branch} was not moved. If needed, bring v${VERSION} into it through a reviewed PR."
+          previous=$(jq -r '.previousVersion // ""' "$RUNNER_TEMP/candidate/dist/release-manifest.json")
+          if [ "$GITHUB_REF" != refs/heads/main ] || [ -z "$previous" ] || [ "${previous%.*}" = "${VERSION%.*}" ]; then
+            exit 0
           fi
+          ref="refs/heads/releases/${previous%.*}.x"
+          refs=$(git ls-remote origin "$ref")
+          if awk -v ref="$ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$refs"; then
+            exit 0
+          fi
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"v${previous}\") | .draft")
+          if [ "$published" != false ]; then
+            echo "::error::v${previous} is not a published release. Cut ${ref#refs/heads/} manually from the last published pipeline tag on that line."
+            exit 1
+          fi
+          commit=$(git rev-parse "refs/tags/v${previous}^{commit}")
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$commit" --jq .ref
