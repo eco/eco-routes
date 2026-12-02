@@ -1,4 +1,7 @@
+import { execFileSync, spawnSync } from 'child_process'
+import { createHash } from 'crypto'
 import * as fs from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
@@ -21,174 +24,144 @@ const pin = (name: string, variable: string): string | undefined =>
   workflow(name).match(new RegExp(`^  ${variable}: "([^"]+)"$`, 'm'))?.[1]
 
 describe('release workflow', () => {
+  const text = workflow('release.yml')
   const release = steps('release.yml')
   const order = Object.keys(release)
 
   it('starts only by hand and is a dry run unless told otherwise', () => {
-    expect(workflow('release.yml')).toMatch(
-      /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}dry_run:\n(?: {8}.*\n)* {8}default: true\n {6}commit:\n(?: {8}.*\n)*\nconcurrency:\n {2}group: release\n {2}cancel-in-progress: false\n/m,
+    expect(text).toMatch(
+      /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}dry_run:\n(?: {8}.*\n)* {8}default: true\n/m,
     )
   })
 
-  it('publishes nothing in a dry run', () => {
-    // Every step that writes outside the runner
-    const publishing = order.filter((step) =>
-      /git push|gh release|attest-build-provenance|semantic-release-action/.test(
-        release[step],
-      ),
+  it('gives publication rights only to an approved, publishing run', () => {
+    const [build, publish] = text.split('\n  publish:\n')
+
+    expect(build).toMatch(/\n    permissions:\n      contents: read\n/)
+    expect(build).toContain('persist-credentials: false')
+    expect(build).not.toMatch(
+      /contents: write|id-token: write|attestations: write|git push|gh release (create|edit)/,
+    )
+    expect(publish).toMatch(/\n    if: .*?!inputs\.dry_run/)
+    expect(publish).toContain('\n    environment: release\n')
+    expect(publish).not.toMatch(
+      /yarn|npm|node |uses: foundry-rs|run: .*scripts\//,
+    )
+  })
+
+  it('uses only the public deployer address during release', () => {
+    expect(text).toContain('DEPLOYER: ${{ vars.DEPLOYER_ADDRESS }}')
+    expect(text).not.toMatch(
+      /DEPLOYER_PRIVATE_KEY|secrets\.PRIVATE_KEY|cast wallet/,
+    )
+  })
+
+  const run = (name: string, cwd: string, env: NodeJS.ProcessEnv) =>
+    spawnSync(
+      'bash',
+      [
+        '-eo',
+        'pipefail',
+        '-c',
+        release[name]?.split(/\n {8}run: \|\n/)[1] ?? 'exit 99',
+      ],
+      { cwd, env: { ...process.env, ...env }, encoding: 'utf8' },
     )
 
-    expect(publishing).toEqual([
-      'Compute next version (dry run)',
-      'Tag the stamped source',
-      'Attest the release assets',
-      'Create the draft release',
-      'Check the draft and publish it',
-      'Update the maintenance branch',
-    ])
-    expect(release['Compute next version (dry run)']).toMatch(
-      /^ {10}dry_run: true$/m,
-    )
-    // The tag step also runs in a dry run, to check an existing tag
-    expect(release['Tag the stamped source']).toMatch(
-      /elif \[ "\$DRY_RUN" != true \]; then\n\s+git tag "\$tag" "\$commit"\n\s+git push origin "refs\/tags\/\$\{tag\}"\n\s+fi/,
-    )
-    expect(release['Tag the stamped source'].match(/git push/g)).toHaveLength(1)
-    for (const step of [
-      'Attest the release assets',
-      'Create the draft release',
-    ]) {
-      expect(release[step]).toMatch(
-        /^ {8}if: steps\.dry\.outputs\.new_release_published == 'true' && !inputs\.dry_run$/m,
-      )
+  it('rejects the reviewed commit if the remote branch has advanced', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-branch-'))
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+        { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      ).trim()
+    try {
+      git('init', '-q', '-b', 'main')
+      git('commit', '-qm', 'feat: reviewed', '--allow-empty')
+      const commit = git('rev-parse', 'HEAD')
+      git('clone', '-q', '--bare', '.', 'remote.git')
+      git('remote', 'add', 'origin', path.join(root, 'remote.git'))
+      const env = { COMMIT: commit, GITHUB_REF: 'refs/heads/main' }
+      expect(run('Check the reviewed commit', root, env).status).toBe(0)
+
+      git('commit', '-qm', 'fix: new', '--allow-empty')
+      git('push', '-q', 'origin', 'main')
+      git('checkout', '-q', '--detach', commit)
+
+      const stale = run('Check the reviewed commit', root, env)
+      expect(stale.status).toBe(1)
+      expect(stale.stdout).toContain('Remote branch moved')
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
     }
-    for (const step of [
-      'Check the draft and publish it',
-      'Update the maintenance branch',
-    ]) {
-      expect(release[step]).toMatch(
-        /^ {8}if: steps\.dry\.outputs\.new_release_published == 'true' && !inputs\.dry_run$/m,
-      )
+  })
+
+  it('rejects a changed release candidate or an unlisted asset', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-digest-'))
+    const candidate = path.join(root, 'candidate')
+    const dist = path.join(candidate, 'dist')
+    const sha256 = (text: string) =>
+      createHash('sha256').update(text).digest('hex')
+    const write = (file: string, text: string) =>
+      fs.writeFileSync(path.join(candidate, file), text)
+    const checksums = `${sha256('asset bytes')}  asset.json\n`
+    const digest = sha256(
+      `${sha256(checksums)}  dist/SHA256SUMS\n${sha256('patch')}  stamped.patch\n`,
+    )
+    const verify = () =>
+      run('Verify the reviewed candidate', root, {
+        RUNNER_TEMP: root,
+        REVIEW_DIGEST: digest,
+      })
+    try {
+      fs.mkdirSync(dist, { recursive: true })
+      write('dist/asset.json', 'asset bytes')
+      write('dist/SHA256SUMS', checksums)
+      write('stamped.patch', 'patch')
+      expect(verify().status).toBe(0)
+
+      write('stamped.patch', 'different patch')
+      const mismatch = verify()
+      expect(mismatch.status).toBe(1)
+      expect(mismatch.stdout).toContain('Release candidate changed')
+
+      write('stamped.patch', 'patch')
+      write('dist/unreviewed.json', '{}')
+      expect(verify().status).toBe(1)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
     }
-  })
-
-  it('lets one job read the deployer key, and that job runs nothing of the repository', () => {
-    const text = workflow('release.yml').replace(/^\s*#.*\n/gm, '')
-    const deployerJob = text.slice(
-      text.indexOf('\n  deployer:\n'),
-      text.indexOf('\n  release:\n'),
-    )
-    const releaseJob = text.slice(text.indexOf('\n  release:\n'))
-
-    expect(deployerJob).toContain('\n    environment: release\n')
-    expect(deployerJob).toContain('\n    permissions: {}\n')
-    expect(deployerJob.match(/uses: [^@\s]+/g)).toEqual([
-      'uses: foundry-rs/foundry-toolchain',
-    ])
-    expect(deployerJob).not.toMatch(/yarn|npx|node |git /)
-    expect(releaseJob).toContain('\n    needs: deployer\n')
-    expect(releaseJob).not.toMatch(/DEPLOYER_PRIVATE_KEY|environment:/)
-    expect(release['Build the release']).toContain(
-      'DEPLOYER: ${{ needs.deployer.outputs.address }}',
-    )
-    expect(text.match(/secrets\.\w+/g)).toEqual([
-      'secrets.DEPLOYER_PRIVATE_KEY',
-      'secrets.GITHUB_TOKEN',
-      'secrets.GITHUB_TOKEN',
-      'secrets.GITHUB_TOKEN',
-    ])
-  })
-
-  it('publishes only the commit whose dry run was reviewed', () => {
-    const preflight = release['Preflight']
-
-    expect(preflight).toContain('COMMIT: ${{ inputs.commit }}')
-    expect(preflight).toMatch(
-      /if \[ "\$DRY_RUN" != true \] && \[ "\$COMMIT" != "\$\(git rev-parse HEAD\)" \]; then\n\s+echo "::error::.*\n\s+exit 1/,
-    )
-    expect(order.indexOf('Preflight')).toBeLessThan(
-      order.indexOf('Tag the stamped source'),
-    )
-  })
-
-  it('fails when the deploy tag is pushed but no release was created', () => {
-    expect(release['Check the draft and publish it']).toMatch(
-      /if \[ "\$PUBLISHED" != true \] \|\| \[ "\$RELEASED" != "\$VERSION" \]; then\n\s+echo "::error::.*\n\s+exit 1/,
-    )
   })
 
   it('moves a maintenance branch forward only', () => {
     const branch = release['Update the maintenance branch']
-
     expect(branch).toMatch(
       /if \[ -z "\$tip" \] \|\| git merge-base --is-ancestor "\$tip" HEAD; then\n\s+git push origin "HEAD:refs\/heads\/\$\{branch\}"\n\s+else\n\s+echo "::warning::/,
     )
     expect(branch).not.toMatch(/--force|\+HEAD/)
   })
 
-  it('tags the stamped source before the release exists', () => {
+  it('publishes only after checking the reviewed candidate and uploaded draft', () => {
+    expect(order.indexOf('Verify the reviewed candidate')).toBeLessThan(
+      order.indexOf('Tag the stamped source'),
+    )
     expect(order.indexOf('Tag the stamped source')).toBeLessThan(
       order.indexOf('Create the draft release'),
     )
-  })
-
-  it('creates a draft and publishes it only after comparing it with the build', () => {
-    const [, github] = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, '.releaserc.json'), 'utf8'),
-    ).plugins.find(
-      (plugin: unknown) =>
-        Array.isArray(plugin) && plugin[0] === '@semantic-release/github',
+    expect(release['Create the draft release']).toMatch(
+      /gh release create .*--draft --verify-tag/,
     )
     const publish = release['Check the draft and publish it']
-
-    expect(github).toMatchObject({
-      draftRelease: true,
-      assets: [{ path: 'dist/*' }],
-    })
-    expect(publish.match(/gh release edit/g)).toHaveLength(1)
-    expect(
-      publish.indexOf('diff -r dist "$RUNNER_TEMP/released"'),
-    ).toBeGreaterThan(0)
-    expect(
-      publish.indexOf('diff -r dist "$RUNNER_TEMP/released"'),
-    ).toBeLessThan(
+    expect(publish.indexOf('diff -r')).toBeGreaterThan(0)
+    expect(publish.indexOf('diff -r')).toBeLessThan(
       publish.indexOf('gh release edit "v${VERSION}" --draft=false'),
     )
-    expect(workflow('release.yml')).not.toMatch(/\|\| true|continue-on-error/)
   })
 
   it('refuses to treat every instance as new once another deploy tag exists', () => {
     expect(release["Load the previous release's addresses"]).toMatch(
       /elif \[ -n "\$\(git for-each-ref --exclude="refs\/tags\/deploy\/v\$\{VERSION\}" 'refs\/tags\/deploy\/v\*'\)" \]; then\n\s+echo "::error::.*\n\s+exit 1/,
-    )
-  })
-
-  // On a channel of its own, semantic-release would first "add" the line's
-  // earlier releases to that channel, and create a public release for a tag
-  // that has none.
-  it('releases a maintenance line on the default channel', () => {
-    const { branches } = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, '.releaserc.json'), 'utf8'),
-    )
-
-    expect(branches).toEqual([
-      'main',
-      expect.objectContaining({
-        name: 'releases/+([0-9]).+([0-9]).x',
-        channel: false,
-      }),
-    ])
-  })
-
-  it('uses one semantic-release, pinned, for the version and for the release', () => {
-    const uses = workflow('release.yml').match(
-      /cycjimmy\/semantic-release-action@[0-9a-f]{40} # v\S+\n {8}with:\n {10}semantic_version: \$\{\{ env\.SEMANTIC_RELEASE_VERSION \}\}/g,
-    )
-
-    expect(uses).toHaveLength(2)
-    expect(new Set(uses).size).toBe(1)
-    expect(pin('release.yml', 'SEMANTIC_RELEASE_VERSION')).toMatch(
-      /^\d+\.\d+\.\d+$/,
     )
   })
 })

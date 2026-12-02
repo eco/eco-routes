@@ -46,9 +46,9 @@ Instead: stop, tell the human in plain language that this is a security fix and 
 - `release/instances.json` (which contracts a release contains, their
   release-time constructor arguments) and `release/salts.json`
   (one number per instance) decide addresses together with the compiled
-  bytes and the deployer. The workflow derives the deployer's address from
-  the `DEPLOYER_PRIVATE_KEY` secret of the `release` environment; it is in
-  no file. A change to a contract, to `foundry.toml`, to a Solidity dependency
+  bytes and the deployer. The build reads the public repository variable
+  `DEPLOYER_ADDRESS`; release jobs do not use the private key.
+  A change to a contract, to `foundry.toml`, to a Solidity dependency
   in `yarn.lock`, or to either file can move addresses in the next release;
   the `Address impact` check on a pull request shows which.
 - Never commit a real version into a contract: `main` carries `0.0.0`, and

@@ -17,16 +17,6 @@
         }
       }
     ],
-    "@semantic-release/release-notes-generator",
-    [
-      "@semantic-release/github",
-      {
-        "draftRelease": true,
-        "successComment": false,
-        "failComment": false,
-        "releasedLabels": false,
-        "assets": [{ "path": "dist/*" }]
-      }
-    ]
+    "@semantic-release/release-notes-generator"
   ]
 }

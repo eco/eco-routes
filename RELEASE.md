@@ -10,17 +10,14 @@ version, and its address on every chain. It deploys nothing.
 ## How to release
 
 1. Open **Actions → Release → Run workflow** on `main`. Leave `dry_run`
-   ticked. A reviewer of the `release` environment approves the run.
-2. Read the run summary: the version, each instance's address, and what moved
-   since the previous release and why. The assets are attached to the run as
-   `release-v<version>-dry-run`.
-3. Run the workflow again with `dry_run` unticked and `commit` set to the
-   commit SHA that the dry run's summary shows.
-
-A dry run publishes nothing: no tag, no release, no branch. Its version and
-addresses are exactly what a real run from the same commit publishes. A real
-run stops before it pushes anything when the branch is no longer at `commit`,
-so what is published is what was reviewed.
+   ticked. The build runs without approval or write permissions.
+2. Review the addresses and changes in the summary. The attached
+   `release-v<version>-dry-run` artifact has the assets under `dist/`.
+3. Run the workflow again with `dry_run` unticked. Copy the summary's commit
+   SHA into `commit` and its release candidate digest into `digest`.
+4. A `release` environment reviewer approves the publish job. It verifies the
+   rebuilt assets and stamped source against the reviewed digest before
+   pushing any tag. If the branch or candidate changed, review a new dry run.
 
 PR titles must follow the conventional-commit format (enforced by
 `.github/workflows/pr-title-check.yml`): the squash-merge commits decide the
@@ -28,16 +25,16 @@ next version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major).
 
 ## What a release run does
 
-| Step       | What happens                                                                                                                                       | Dry run           |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| Version    | semantic-release computes the next version from the commits since the last tag                                                                     | Same              |
-| Deployer   | A job of its own derives the deployer's address from `DEPLOYER_PRIVATE_KEY`. It runs no code of this repository, and no other job can read the key | Same              |
-| Build      | `yarn release:build` compiles the contracts, writes each contract's version, fixes every address and writes every asset into `dist/`               | Same              |
-| Deploy tag | A commit with the stamped contracts and `release/addresses.json` is tagged `deploy/v<version>` and pushed                                          | Built, not pushed |
-| Attest     | Each asset gets a GitHub build attestation                                                                                                         | Skipped           |
-| Draft      | semantic-release tags `v<version>` and creates a draft GitHub release with the assets                                                              | Skipped           |
-| Publish    | The draft's assets are compared byte for byte with `dist/`, then the release is published                                                          | Skipped           |
-| Branch     | `releases/<major>.<minor>.x` is created at the release, or moved up to it                                                                          | Skipped           |
+| Step       | What happens                                                                                                                         | Dry run                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| Version    | Locked semantic-release computes the next version and release notes from the commits since the last tag                              | Same                    |
+| Deployer   | The build reads the public repository variable `DEPLOYER_ADDRESS`. No release step reads the signing key                             | Same                    |
+| Build      | `yarn release:build` compiles the contracts, writes each contract's version, fixes every address and writes every asset into `dist/` | Same                    |
+| Deploy tag | A commit with the stamped contracts and `release/addresses.json` is tagged `deploy/v<version>` and pushed                            | Patch built, not pushed |
+| Attest     | Each asset gets a GitHub build attestation                                                                                           | Skipped                 |
+| Draft      | The publish job tags `v<version>` and creates a draft GitHub release with the verified assets                                        | Skipped                 |
+| Publish    | The draft's assets are compared byte for byte with `dist/`, then the release is published                                            | Skipped                 |
+| Branch     | `releases/<major>.<minor>.x` is created at the release, or moved up to it                                                            | Skipped                 |
 
 `main` is never changed. The stamped source reaches git only through the
 `deploy/v<version>` tag, whose parent is the released commit.
@@ -65,7 +62,7 @@ An instance keeps its address when none of these changed:
 | Its release arguments                       | `args` in [`release/instances.json`](release/instances.json), as written: `"200000"` and `200000` are two different arguments                                                         |
 | The addresses of the instances it refers to | For example the Portal that a prover is bound to                                                                                                                                      |
 | Its salt                                    | [`release/salts.json`](release/salts.json)                                                                                                                                            |
-| The deployer                                | The address of `DEPLOYER_PRIVATE_KEY` in the `release` environment                                                                                                                    |
+| The deployer                                | Repository variable `DEPLOYER_ADDRESS`                                                                                                                                                |
 
 Changed bytes always give a new address. Unchanged bytes keep the address
 except in three cases, which the run summary and `addresses.json` list under
@@ -167,12 +164,12 @@ The build stamps the working tree. `git checkout -- contracts && rm -r release/a
 
 ## When a run fails
 
-| Failed                                                     | State left                    | What to do                                                                                                                                                                                                                             |
-| ---------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Before the deploy tag is pushed                            | Nothing                       | Run again                                                                                                                                                                                                                              |
-| After the deploy tag, before `v<version>` exists           | `deploy/v<version>`           | Run again from the same commit. The run requires the existing tag to hold the same source on the same parent                                                                                                                           |
-| After `v<version>` exists, before the release is published | Both tags and a draft release | The version is used up. Delete the draft. The next release takes the next version and continues from `deploy/v<version>`: its summary compares with that unpublished version, and an unchanged contract keeps the version it got there |
-| Updating the maintenance branch                            | A published release           | Create `releases/<major>.<minor>.x` from the tag by hand, or merge the tag into it                                                                                                                                                     |
+| Failed                                                     | State left                  | What to do                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Before the deploy tag is pushed                            | Nothing                     | Run again                                                                                                                                                                                                                                         |
+| After the deploy tag, before `v<version>` exists           | `deploy/v<version>`         | Run again from the same commit. The run requires the existing tag to hold the same source on the same parent                                                                                                                                      |
+| After `v<version>` exists, before the release is published | Both tags; possibly a draft | The version is used up. Delete the draft if present. The next release takes the next version and continues from `deploy/v<version>`: its summary compares with that unpublished version, and an unchanged contract keeps the version it got there |
+| Updating the maintenance branch                            | A published release         | Create `releases/<major>.<minor>.x` from the tag by hand, or merge the tag into it                                                                                                                                                                |
 
 A run never overwrites a tag or a release. If a deploy tag was pushed and the
 branch has moved since, the computed version is the same but the tag's parent
@@ -181,9 +178,11 @@ is not; an administrator removes that deploy tag.
 ## Patching an earlier line
 
 Each release creates `releases/<major>.<minor>.x`, or moves it up to the
-release. Merge a fix into that branch and run `Release` on it: the release
-continues from that line's last deploy tag.
+release. Publish from `main` for now.
 
+- Before publishing from a maintenance branch, protect it and explicitly
+  allow it in the `release` environment. Keep the workflow's branch pushes
+  compatible with those rules.
 - semantic-release allows a release from that branch only after `main` has
   released a later line. Until then, release the patch from `main`.
 - A branch that has commits of its own is not moved by a release from `main`.
@@ -194,12 +193,13 @@ continues from that line's last deploy tag.
 
 A repository administrator sets these once:
 
-- **Environment `release`** with required reviewers, limited to `main` and
-  `releases/**`. Its secret `DEPLOYER_PRIVATE_KEY` is the key of the one
-  account that deploys every instance. The release's first job reads it only
-  to derive that account's address, and its approval starts the run; the
-  deployment signs with it. Replacing the key moves every address in the next
-  release.
+- **Environment `release`** with required reviewers and self-review blocked,
+  limited to `main`. Disable administrator bypass.
+- **Repository variable `DEPLOYER_ADDRESS`**: the public address of the
+  deployer. Release uses only this address. Keep `DEPLOYER_PRIVATE_KEY` in
+  `release` for deployment, which must verify its signer against the release
+  manifest before broadcasting. Changing the public address moves every
+  instance in the next release.
 - **Tag ruleset** that forbids updating or deleting `v*` and `deploy/*`.
 - **Immutable releases**, so a published asset cannot be replaced.
 

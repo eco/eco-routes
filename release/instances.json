@@ -156,6 +156,11 @@
               "@CCTPProver"
             ]
           }
+        },
+        "33002": {
+          "args": {
+            "members": ["@LayerZeroProver"]
+          }
         }
       }
     }

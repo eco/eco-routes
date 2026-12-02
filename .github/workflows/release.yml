@@ -11,6 +11,10 @@ on:
         description: "Only when publishing: the full commit SHA of the dry run that was reviewed"
         type: string
         default: ""
+      digest:
+        description: "Only when publishing: the release candidate digest from the reviewed dry run"
+        type: string
+        default: ""
 
 concurrency:
   group: release
@@ -21,53 +25,40 @@ env:
   # pinned in foundry.toml and asserted by scripts/release/build.ts. Changing either can
   # change bytecode, which moves every affected address.
   FOUNDRY_VERSION: "v1.5.1"
-  SEMANTIC_RELEASE_VERSION: "23.1.1"
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  # Every address a release fixes follows from the address of the account that deploys. It
-  # is derived from the key the deploy workflow signs with, so the two cannot differ.
-  #
-  # This is the only job that can read the key. It checks out nothing and installs no
-  # dependency, so no code of this repository or of its packages runs beside the key. Its
-  # environment is also the gate of the whole run: a reviewer approves here, and only
-  # main and releases/** may enter.
-  deployer:
-    runs-on: ubuntu-latest
-    environment: release
-    permissions: {}
-    outputs:
-      address: ${{ steps.derive.outputs.address }}
-    steps:
-      - name: Setup Foundry
-        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-        with:
-          version: ${{ env.FOUNDRY_VERSION }}
-          cache: false
-
-      - name: Derive the deployer address
-        id: derive
-        env:
-          DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
-        run: |
-          address=$(cast wallet address --private-key "$DEPLOYER_PRIVATE_KEY")
-          echo "address=${address}" >> "$GITHUB_OUTPUT"
-
-  release:
-    needs: deployer
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0 # semantic-release and the previous deploy tag need history and tags
+          persist-credentials: false
+
+      - name: Check the reviewed commit
+        if: ${{ !inputs.dry_run }}
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ "$COMMIT" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Use the full commit SHA from the reviewed dry run."
+            exit 1
+          fi
+          remote_commit=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+          if [ "$remote_commit" != "$COMMIT" ]; then
+            echo "::error::Remote branch moved. Review a fresh dry run."
+            exit 1
+          fi
 
       - name: Setup Node
         uses: actions/setup-node@v7.1.0
@@ -83,36 +74,31 @@ jobs:
         with:
           version: ${{ env.FOUNDRY_VERSION }}
 
-      - name: Compute next version (dry run)
-        id: dry
-        uses: cycjimmy/semantic-release-action@ad51787758d9654d5a75150a89a6fa9b3ccef95e # v8.1.4
-        with:
-          semantic_version: ${{ env.SEMANTIC_RELEASE_VERSION }}
-          dry_run: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute next version
+        id: plan
+        run: |
+          mkdir -p "$RUNNER_TEMP/candidate"
+          git fetch --no-tags origin '+refs/notes/*:refs/notes/*'
+          node scripts/release/plan.mjs
 
       - name: Summarize no release
-        if: steps.dry.outputs.new_release_published != 'true'
+        if: steps.plan.outputs.version == ''
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          if [ "$DRY_RUN" != true ]; then
+            echo "::error::No new release to publish. Review a fresh dry run."
+            exit 1
+          fi
           echo "## No release: no releasable commits since the last tag" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Preflight
-        if: steps.dry.outputs.new_release_published == 'true'
+        if: steps.plan.outputs.version != ''
         env:
-          VERSION: ${{ steps.dry.outputs.new_release_version }}
-          LAST: ${{ steps.dry.outputs.last_release_version }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          LAST: ${{ steps.plan.outputs.previous }}
         run: |
           forge --version | grep -F "Version: ${FOUNDRY_VERSION#v}"
-          # The build gives the same bytes for the same commit, so publishing the commit
-          # of the dry run publishes what was reviewed. A branch that moved since then is
-          # stopped here, before anything is pushed.
-          if [ "$DRY_RUN" != true ] && [ "$COMMIT" != "$(git rev-parse HEAD)" ]; then
-            echo "::error::This run is at $(git rev-parse HEAD), but 'commit' is '${COMMIT}'. Give the full SHA of the dry run that was reviewed."
-            exit 1
-          fi
           # Without a release of 2.12.0 or later behind it, the version was computed from
           # the legacy v1.x tags.
           if [ "$(printf '%s\n' 2.12.0 "$LAST" | sort -V | head -1)" != 2.12.0 ]; then
@@ -121,7 +107,8 @@ jobs:
           fi
           # semantic-release only sees tags reachable from this branch. A tag for this
           # version anywhere else means the version is taken.
-          if [ -n "$(git ls-remote origin "refs/tags/v${VERSION}")" ]; then
+          existing=$(git ls-remote origin "refs/tags/v${VERSION}")
+          if [ -n "$existing" ]; then
             echo "::error::Tag v${VERSION} already exists and is not part of this branch's history."
             exit 1
           fi
@@ -132,10 +119,10 @@ jobs:
       # silently move every address, so that fails. This version's own deploy tag does not
       # count: a run that failed after pushing it is run again.
       - name: Load the previous release's addresses
-        if: steps.dry.outputs.new_release_published == 'true'
+        if: steps.plan.outputs.version != ''
         env:
-          VERSION: ${{ steps.dry.outputs.new_release_version }}
-          LAST: ${{ steps.dry.outputs.last_release_version }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          LAST: ${{ steps.plan.outputs.previous }}
         run: |
           if git rev-parse -q --verify "refs/tags/deploy/v${LAST}" > /dev/null; then
             git show "deploy/v${LAST}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
@@ -148,11 +135,10 @@ jobs:
       # release's, and release/addresses.json is written. main never sees that tree; it
       # reaches git only through the deploy/v<version> tag.
       - name: Build the release
-        if: steps.dry.outputs.new_release_published == 'true'
+        if: steps.plan.outputs.version != ''
         env:
-          VERSION: ${{ steps.dry.outputs.new_release_version }}
-          DEPLOYER: ${{ needs.deployer.outputs.address }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          DEPLOYER: ${{ vars.DEPLOYER_ADDRESS }}
         run: |
           previous=()
           if [ -s "$RUNNER_TEMP/previous-addresses.json" ]; then
@@ -160,22 +146,86 @@ jobs:
           fi
           yarn release:build --version "$VERSION" --commit "$(git rev-parse HEAD)" \
             --deployer "$DEPLOYER" "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"
-          if [ "$DRY_RUN" = true ]; then
-            echo "Dry run of commit \`$(git rev-parse HEAD)\`: nothing was published. To publish it, give this SHA as \`commit\`." >> "$GITHUB_STEP_SUMMARY"
+          git add -- contracts release/addresses.json
+          git diff --cached --binary HEAD -- contracts release/addresses.json > "$RUNNER_TEMP/candidate/stamped.patch"
+          mv dist "$RUNNER_TEMP/candidate/"
+
+      - name: Summarize the release candidate
+        if: steps.plan.outputs.version != ''
+        working-directory: ${{ runner.temp }}/candidate
+        run: |
+          digest=$(sha256sum dist/SHA256SUMS stamped.patch | sha256sum | cut -d ' ' -f1)
+          printf "\nCommit: \`%s\`\n\nRelease candidate digest: \`%s\`\n" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release candidate
+        id: upload
+        if: steps.plan.outputs.version != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-v${{ steps.plan.outputs.version }}-${{ inputs.dry_run && 'dry-run' || 'publish' }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ !inputs.dry_run && needs.build.outputs.version != '' }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Checkout the reviewed commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Download release candidate
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Verify the reviewed candidate
+        env:
+          REVIEW_DIGEST: ${{ inputs.digest }}
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          digest=$(sha256sum dist/SHA256SUMS stamped.patch | sha256sum | cut -d ' ' -f1)
+          if [ "$digest" != "$REVIEW_DIGEST" ]; then
+            echo "::error::Release candidate changed. Review a fresh dry run."
+            exit 1
+          fi
+          cd dist
+          sha256sum --strict --check SHA256SUMS
+          shopt -s dotglob
+          diff -u <(awk '{print $2}' SHA256SUMS | sort) <(printf '%s\n' * | grep -vxF SHA256SUMS | sort)
+
+      - name: Recheck the publish ref
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          manifest="$RUNNER_TEMP/candidate/dist/release-manifest.json"
+          test "$(jq -er .version "$manifest")" = "$VERSION"
+          test "$(jq -er .source.commit "$manifest")" = "$(git rev-parse HEAD)"
+          remote_commit=$(git ls-remote origin "$GITHUB_REF" | cut -f1)
+          if [ "$remote_commit" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Remote branch moved during approval. Review a fresh dry run."
+            exit 1
+          fi
+          existing=$(git ls-remote origin "refs/tags/v${VERSION}")
+          if [ -n "$existing" ]; then
+            echo "::error::v${VERSION} already exists. Review a fresh dry run."
+            exit 1
           fi
 
-      # Explorers verify, and reproduce.yml rebuilds, the source as deployed, so tag a commit
-      # that carries the stamped contracts on top of the release commit. It is pushed before
-      # the release, so no release exists without it; a re-run accepts an existing tag only if
-      # it carries the same source on the same parent. A dry run builds the commit, which
-      # checks the guard, but pushes nothing.
       - name: Tag the stamped source
-        if: steps.dry.outputs.new_release_published == 'true'
-        env:
-          VERSION: ${{ steps.dry.outputs.new_release_version }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          git add contracts release/addresses.json
+          git apply --index --include='contracts/**' --include='release/addresses.json' "$RUNNER_TEMP/candidate/stamped.patch"
+          cmp release/addresses.json "$RUNNER_TEMP/candidate/dist/addresses.json"
           commit=$(git -c user.name="github-actions[bot]" \
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit-tree "$(git write-tree)" -p HEAD -m "chore: versions and addresses for v${VERSION}")
@@ -185,64 +235,35 @@ jobs:
             git fetch --no-tags origin "refs/tags/${tag}"
             test "$(git rev-parse "FETCH_HEAD^{tree}")" = "$(git rev-parse "${commit}^{tree}")"
             test "$(git rev-parse "FETCH_HEAD^")" = "$(git rev-parse HEAD)"
-            echo "${tag} already carries this source"
-          elif [ "$DRY_RUN" != true ]; then
-            git tag "$tag" "$commit"
-            git push origin "refs/tags/${tag}"
+          else
+            git push origin "${commit}:refs/tags/${tag}"
           fi
 
-      - name: Upload dry-run assets
-        if: inputs.dry_run && steps.dry.outputs.new_release_published == 'true'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: release-v${{ steps.dry.outputs.new_release_version }}-dry-run
-          path: dist/
-          if-no-files-found: error
-
-      # The deploy workflow accepts only assets this workflow attested.
       - name: Attest the release assets
-        if: steps.dry.outputs.new_release_published == 'true' && !inputs.dry_run
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*
+          subject-path: ${{ runner.temp }}/candidate/dist/*
 
-      # .releaserc.json makes this a draft, so the release is not visible until the next
-      # step has compared what was uploaded with what was built.
       - name: Create the draft release
-        id: semantic
-        if: steps.dry.outputs.new_release_published == 'true' && !inputs.dry_run
-        uses: cycjimmy/semantic-release-action@ad51787758d9654d5a75150a89a6fa9b3ccef95e # v8.1.4
-        with:
-          semantic_version: ${{ env.SEMANTIC_RELEASE_VERSION }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # semantic-release releases nothing when the branch moved during the run. The deploy
-      # tag is pushed by then, so that must fail and not pass as a release.
-      - name: Check the draft and publish it
-        if: steps.dry.outputs.new_release_published == 'true' && !inputs.dry_run
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.dry.outputs.new_release_version }}
-          PUBLISHED: ${{ steps.semantic.outputs.new_release_published }}
-          RELEASED: ${{ steps.semantic.outputs.new_release_version }}
         run: |
-          if [ "$PUBLISHED" != true ] || [ "$RELEASED" != "$VERSION" ]; then
-            echo "::error::semantic-release did not create v${VERSION}, but deploy/v${VERSION} is pushed. See RELEASE.md, 'When a run fails'."
-            exit 1
-          fi
-          test "$(git rev-parse "v${VERSION}^{commit}")" = "$(git rev-parse HEAD)"
+          git push origin "HEAD:refs/tags/v${VERSION}"
+          gh release create "v${VERSION}" --draft --verify-tag \
+            --notes-file "$RUNNER_TEMP/candidate/notes.md" "$RUNNER_TEMP/candidate"/dist/*
+
+      - name: Check the draft and publish it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
           gh release download "v${VERSION}" --dir "$RUNNER_TEMP/released"
-          diff -r dist "$RUNNER_TEMP/released"
+          diff -r "$RUNNER_TEMP/candidate/dist" "$RUNNER_TEMP/released"
           gh release edit "v${VERSION}" --draft=false
 
       # Moves the line's branch up to this release, so a later patch on that branch starts
       # from the line's latest release: semantic-release refuses a maintenance branch that
       # lacks a release of its own line. A branch with commits of its own is left alone.
       - name: Update the maintenance branch
-        if: steps.dry.outputs.new_release_published == 'true' && !inputs.dry_run
-        env:
-          VERSION: ${{ steps.dry.outputs.new_release_version }}
         run: |
           branch="releases/${VERSION%.*}.x"
           tip=$(git ls-remote origin "refs/heads/${branch}" | cut -f1)

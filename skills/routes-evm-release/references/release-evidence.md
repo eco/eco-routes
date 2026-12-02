@@ -8,7 +8,7 @@ Re-read these at the intended release ref before you act:
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `RELEASE.md`                                            | The release contract: steps, versions, address rules, assets, recovery                               |
 | `.github/workflows/release.yml`                         | Dry-run default, pins, preflight, deploy-tag guard, attestation, draft check, maintenance branch     |
-| `.releaserc.json`                                       | Release branches, draft release, asset glob `dist/*`                                                 |
+| `.releaserc.json`, `scripts/release/plan.mjs`           | Release branches, conventional-commit versioning and notes generation                                |
 | `.github/workflows/reproduce.yml`                       | Tag validation, rebuild, byte-for-byte comparison                                                    |
 | `.github/workflows/address-impact.yml`                  | What a pull request would move                                                                       |
 | `scripts/release/build.ts`                              | Compiler pins, stamping, asset set, `release-manifest.json`, `SHA256SUMS`, the self-check of `dist/` |
@@ -43,7 +43,7 @@ Set `VERSION` to the version without `v`. Use a fresh `EVIDENCE_DIR`. Every comm
 | `jq -r '.source' "$EVIDENCE_DIR/released/release-manifest.json"`                                         | The repository, the released commit and the deploy tag the assets claim. Compare `.commit` with the released commit |
 | `jq '.toolchain, .compiler' "$EVIDENCE_DIR/released/release-manifest.json"`                              | The solc version, the Foundry version, the hash of `yarn.lock` and the compiler settings that built the bytes       |
 | `git show "deploy/v${VERSION}:release/addresses.json" \| diff - "$EVIDENCE_DIR/released/addresses.json"` | The addresses in the deploy tag are the published addresses                                                         |
-| `diff -r "$EVIDENCE_DIR/dry-run" "$EVIDENCE_DIR/released"`                                               | The published assets are the ones reviewed in the dry run from the same commit                                      |
+| `diff -r "$EVIDENCE_DIR/dry-run/dist" "$EVIDENCE_DIR/released"`                                          | The published assets match the reviewed dry run                                                                     |
 
 ### Versions and addresses
 
