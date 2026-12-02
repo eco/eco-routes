@@ -1,0 +1,164 @@
+{
+  "schema": 1,
+  "deployer": "0x0000000000000000000000000000000000000000",
+  "interfaces": [
+    "contracts/interfaces/IPortal.sol:IPortal",
+    "contracts/interfaces/IProver.sol:IProver",
+    "contracts/interfaces/IIntentSource.sol:IIntentSource",
+    "contracts/interfaces/IInbox.sol:IInbox"
+  ],
+  "production": {
+    "Portal": {
+      "contract": "contracts/Portal.sol:Portal",
+      "args": {},
+      "deployArgs": ["nativeErc20"]
+    },
+    "IntentChainer": {
+      "contract": "contracts/chain/IntentChainer.sol:IntentChainer",
+      "args": {}
+    },
+    "LocalProver": {
+      "contract": "contracts/prover/LocalProver.sol:LocalProver",
+      "args": { "portal": "@Portal" }
+    },
+    "HyperProver": {
+      "contract": "contracts/prover/HyperProver.sol:HyperProver",
+      "args": {
+        "portal": "@Portal",
+        "provers": ["@self", "$solana_hyper_prover"],
+        "domainConfig": [
+          { "domain": 1, "chainId": 1 },
+          { "domain": 10, "chainId": 10 },
+          { "domain": 130, "chainId": 130 },
+          { "domain": 137, "chainId": 137 },
+          { "domain": 143, "chainId": 143 },
+          { "domain": 480, "chainId": 480 },
+          { "domain": 999, "chainId": 999 },
+          { "domain": 2020, "chainId": 2020 },
+          { "domain": 5042, "chainId": 5042 },
+          { "domain": 8453, "chainId": 8453 },
+          { "domain": 9745, "chainId": 9745 },
+          { "domain": 42161, "chainId": 42161 },
+          { "domain": 1399811149, "chainId": 1399811149 }
+        ]
+      },
+      "deployArgs": ["mailbox"]
+    },
+    "LayerZeroProver": {
+      "contract": "contracts/prover/LayerZeroProver.sol:LayerZeroProver",
+      "args": {
+        "portal": "@Portal",
+        "provers": ["@self", "$solana_layerzero_prover"],
+        "minGasLimit": 200000,
+        "domainConfig": {
+          "$withoutOwnChain": [
+            { "domain": 30101, "chainId": 1 },
+            { "domain": 30111, "chainId": 10 },
+            { "domain": 30320, "chainId": 130 },
+            { "domain": 30109, "chainId": 137 },
+            { "domain": 30390, "chainId": 143 },
+            { "domain": 30367, "chainId": 999 },
+            { "domain": 30417, "chainId": 5042 },
+            { "domain": 30184, "chainId": 8453 },
+            { "domain": 30383, "chainId": 9745 },
+            { "domain": 30110, "chainId": 42161 },
+            { "domain": 30319, "chainId": 480 },
+            { "domain": 33002, "chainId": 33002 },
+            { "domain": 30168, "chainId": 1399811149 }
+          ]
+        }
+      },
+      "deployArgs": ["endpoint", "delegate"]
+    },
+    "PolymerProver": {
+      "contract": "contracts/prover/PolymerProver.sol:PolymerProver",
+      "args": {
+        "_portal": "@Portal",
+        "_maxLogDataSize": 2048,
+        "_solanaPolymerChainId": 2,
+        "_solanaChainId": 1399811149,
+        "_proverAddresses": ["@self", "$solana_polymer_prover"]
+      },
+      "deployArgs": ["_crossL2ProverV2"]
+    },
+    "CCTPProver": {
+      "contract": "contracts/prover/CCTPProver.sol:CCTPProver",
+      "args": {
+        "portal": "@Portal",
+        "provers": ["@self", "$solana_cctp_prover"],
+        "domainConfig": {
+          "$withoutOwnChain": [
+            { "domain": 0, "chainId": 1 },
+            { "domain": 2, "chainId": 10 },
+            { "domain": 3, "chainId": 42161 },
+            { "domain": 5, "chainId": 1399811149 },
+            { "domain": 6, "chainId": 8453 },
+            { "domain": 7, "chainId": 137 },
+            { "domain": 10, "chainId": 130 },
+            { "domain": 14, "chainId": 480 },
+            { "domain": 15, "chainId": 143 },
+            { "domain": 19, "chainId": 999 },
+            { "domain": 26, "chainId": 5042 },
+            { "domain": 33, "chainId": 9745 }
+          ]
+        },
+        "maxPairsConfig": [{ "domain": 5, "maxPairs": 6 }]
+      },
+      "deployArgs": ["transmitter"]
+    },
+    "CCIPProver": {
+      "contract": "contracts/prover/CCIPProver.sol:CCIPProver",
+      "args": {
+        "portal": "@Portal",
+        "provers": ["@self"],
+        "minGasLimit": 200000,
+        "domainConfig": {
+          "$withoutOwnChain": [
+            { "domain": "5009297550715157269", "chainId": 1 },
+            { "domain": "15971525489660198786", "chainId": 8453 },
+            { "domain": "6916147374840168594", "chainId": 2020 }
+          ]
+        }
+      },
+      "deployArgs": ["router"]
+    },
+    "MetaProver": {
+      "contract": "contracts/prover/MetaProver.sol:MetaProver",
+      "args": {
+        "portal": "@Portal",
+        "provers": ["@self"],
+        "minGasLimit": 200000,
+        "domainConfig": []
+      },
+      "deployArgs": ["router"]
+    },
+    "AggregatorProver": {
+      "contract": "contracts/prover/AggregatorProver.sol:AggregatorProver",
+      "args": {
+        "members": ["@HyperProver", "@LayerZeroProver", "@CCTPProver"]
+      },
+      "chains": {
+        "1": {
+          "args": {
+            "members": [
+              "@HyperProver",
+              "@LayerZeroProver",
+              "@CCIPProver",
+              "@CCTPProver"
+            ]
+          }
+        },
+        "8453": {
+          "args": {
+            "members": [
+              "@HyperProver",
+              "@LayerZeroProver",
+              "@CCIPProver",
+              "@CCTPProver"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

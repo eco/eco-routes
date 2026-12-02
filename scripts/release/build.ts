@@ -1,0 +1,558 @@
+/**
+ * Builds a release from unstamped source: writes each contract's version,
+ * fixes every address, and writes every release asset into dist/.
+ *
+ * Usage:
+ *   yarn release:build --version <x.y.z> --commit <sha> \
+ *     [--previous <addresses.json of the previous release>] [--summary <file>]
+ *
+ * It changes the working tree: the contracts get their versions and
+ * release/addresses.json is written. That tree is what `deploy/v<version>`
+ * tags. Running it again from the same commit, with the same previous
+ * release, gives the same bytes; reproduce.yml relies on that.
+ */
+import { execFileSync } from 'child_process'
+import { createHash } from 'crypto'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import { parseArgs } from 'util'
+import { keccak256, type Abi, type Hex } from 'viem'
+import {
+  contractName,
+  sourcePath,
+  type ReleaseConfig,
+  type SaltsConfig,
+} from './config'
+import {
+  codeVersions,
+  CREATEX,
+  DERIVATION_DOMAIN,
+  deriveRelease,
+  type AddressesFile,
+  type ContractBuild,
+} from './derive'
+import { validateConfig } from './rules'
+import {
+  PLACEHOLDER_VERSION,
+  readVersion,
+  SEMVER_REGEX,
+  writeVersion,
+} from './versions'
+
+/**
+ * The compiler and the settings that decide the bytecode. foundry.toml sets
+ * them; the build refuses artifacts made with anything else, because a
+ * silent change here would move every address.
+ */
+const COMPILER = {
+  version: '0.8.27+commit.40a35a09',
+  settings: {
+    optimizer: { enabled: true, runs: 1000000 },
+    viaIR: true,
+    evmVersion: 'paris',
+    metadata: { bytecodeHash: 'none', appendCBOR: false },
+  },
+}
+
+const REPOSITORY = 'eco/eco-routes'
+
+const MANIFEST = 'release-manifest.json'
+const CHECKSUMS = 'SHA256SUMS'
+
+interface Artifact {
+  abi: Abi
+  bytecode: { object: Hex; linkReferences: Record<string, unknown> }
+  deployedBytecode: {
+    object: Hex
+    linkReferences: Record<string, unknown>
+    immutableReferences?: Record<string, unknown>
+  }
+  methodIdentifiers: Record<string, string>
+  storageLayout?: unknown
+  metadata: {
+    compiler: { version: string }
+    settings: Record<string, unknown> & { libraries?: Record<string, unknown> }
+  }
+}
+
+interface Manifest {
+  schema: 1
+  version: string
+  previousVersion: string | null
+  source: { repository: string; commit: string; deployTag: string }
+  toolchain: { solc: string; foundry: string; yarnLockSha256: string | null }
+  compiler: typeof COMPILER.settings
+  derivation: { domain: string; vanityPrefix: string }
+  factories: { createx: typeof CREATEX }
+  deployer: string
+  contracts: Record<
+    string,
+    {
+      sourceName: string
+      codeVersion: string
+      placeholderCodeHash: Hex
+      creationCodeHash: Hex
+    }
+  >
+  assets: Record<string, string>
+}
+
+export interface BuildOptions {
+  rootDir: string
+  version: string
+  /** The commit of the unstamped source this release is built from */
+  commit: string
+  previous?: AddressesFile
+  /** Defaults to dist/ under rootDir */
+  outDir?: string
+  prefix?: string
+}
+
+const sha256 = (content: string | Buffer): string =>
+  createHash('sha256').update(content).digest('hex')
+
+const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n'
+
+function run(
+  command: string,
+  args: string[],
+  options: { cwd: string; input?: string },
+): string {
+  return execFileSync(command, args, {
+    ...options,
+    encoding: 'utf8',
+    maxBuffer: 1 << 30,
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+}
+
+function forgeBuild(rootDir: string): void {
+  run(
+    'forge',
+    [
+      'build',
+      '--root',
+      rootDir,
+      // Tests and scripts are not released and take most of the build time
+      '--skip',
+      'test',
+      '--skip',
+      'script',
+      '--extra-output',
+      'storageLayout',
+    ],
+    { cwd: rootDir },
+  )
+}
+
+function readArtifact(rootDir: string, contract: string): Artifact {
+  const file = path.join(
+    rootDir,
+    'out',
+    path.basename(sourcePath(contract)),
+    `${contractName(contract)}.json`,
+  )
+  const artifact: Artifact = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const { compiler, settings } = artifact.metadata
+  const used = Object.fromEntries(
+    Object.keys(COMPILER.settings).map((key) => [key, settings[key]]),
+  )
+  if (
+    compiler.version !== COMPILER.version ||
+    JSON.stringify(used) !== JSON.stringify(COMPILER.settings)
+  ) {
+    throw new Error(
+      `${contract} was compiled with solc ${compiler.version} and ${JSON.stringify(used)}. ` +
+        `A release needs solc ${COMPILER.version} and ${JSON.stringify(COMPILER.settings)}; changing the compiler settings moves every address`,
+    )
+  }
+  const links = [
+    artifact.bytecode.linkReferences,
+    artifact.deployedBytecode.linkReferences,
+    settings.libraries ?? {},
+  ]
+  if (links.some((references) => Object.keys(references).length > 0)) {
+    throw new Error(
+      `${contract} needs a linked library. Its bytes would then depend on that library's address, which the address derivation does not cover`,
+    )
+  }
+  return artifact
+}
+
+/** The solc that forge installed, for compiling without forge */
+function findSolc(): string {
+  const version = COMPILER.version.split('+')[0]
+  const home = os.homedir()
+  const candidates = [
+    path.join(home, '.svm'),
+    path.join(home, 'Library', 'Application Support', 'svm'),
+    path.join(
+      process.env.XDG_DATA_HOME ?? path.join(home, '.local', 'share'),
+      'svm',
+    ),
+  ].map((directory) => path.join(directory, version, `solc-${version}`))
+  const found = candidates.find((candidate) => fs.existsSync(candidate))
+  if (!found) {
+    throw new Error(
+      `solc ${version} is in none of ${candidates.join(', ')}. forge installs it on its first build`,
+    )
+  }
+  return found
+}
+
+/**
+ * The input an explorer needs to verify the contract, as forge would submit
+ * it. Compiled here with solc alone, it must give the artifact's bytes.
+ */
+function standardJsonInput(
+  rootDir: string,
+  contract: string,
+  artifact: Artifact,
+): string {
+  const input = run(
+    'forge',
+    [
+      'verify-contract',
+      '--root',
+      rootDir,
+      '--show-standard-json-input',
+      '0x0000000000000000000000000000000000000000',
+      contract,
+    ],
+    { cwd: rootDir },
+  )
+  const output = JSON.parse(
+    run(findSolc(), ['--standard-json'], { cwd: rootDir, input }),
+  )
+  const compiled: string | undefined =
+    output.contracts?.[sourcePath(contract)]?.[contractName(contract)]?.evm
+      ?.bytecode?.object
+  if (`0x${compiled}` !== artifact.bytecode.object) {
+    throw new Error(
+      `${contract}: its standard JSON input does not compile to the released bytes, so an explorer could not verify it`,
+    )
+  }
+  return input
+}
+
+/** One line per instance, for the run summary */
+function summarize(addresses: AddressesFile, previous?: AddressesFile): string {
+  const rows = Object.entries(addresses.production).flatMap(([name, record]) =>
+    [
+      { label: name, chain: undefined as string | undefined, now: record },
+      ...Object.entries(record.chains).map(([chain, now]) => ({
+        label: `${name} on chain ${chain}`,
+        chain,
+        now,
+      })),
+    ].map(({ label, chain, now }) => {
+      const before = previous?.production[name]
+      const was =
+        chain === undefined ? before : (before?.chains[chain] ?? before)
+      const causes = addresses.exceptions
+        .filter(
+          (exception) =>
+            exception.instance === name && exception.chain === chain,
+        )
+        .map(({ rule, cause }) => `${rule}: ${cause}`)
+      const change = !was
+        ? 'new'
+        : was.address === now.address
+          ? 'unchanged'
+          : `moved (${causes.join('; ') || 'its code changed'})`
+      return `| ${label} | ${now.codeVersion} | \`${now.address}\` | ${change} |`
+    }),
+  )
+  return [
+    `## v${addresses.version}`,
+    '',
+    `Previous release: ${addresses.previousVersion ? `v${addresses.previousVersion}` : 'none, every instance is new'}`,
+    '',
+    '| Instance | Contract version | Address | Change |',
+    '|---|---|---|---|',
+    ...rows,
+    '',
+  ].join('\n')
+}
+
+/**
+ * Checks a directory of release assets against itself: every file is listed
+ * with its hash, nothing else is there, and every address follows from the
+ * other assets.
+ */
+export function verifyDist(outDir: string, prefix?: string): void {
+  const read = (file: string): string =>
+    fs.readFileSync(path.join(outDir, file), 'utf8')
+  const files = fs.readdirSync(outDir).sort()
+  const sums = Object.fromEntries(
+    read(CHECKSUMS)
+      .trim()
+      .split('\n')
+      .map((line) => line.split('  ').reverse()),
+  )
+  const manifest: Manifest = JSON.parse(read(MANIFEST))
+  const listed = (names: Record<string, string>, except: string[]): void => {
+    const expected = files.filter((file) => !except.includes(file))
+    if (
+      JSON.stringify(Object.keys(names).sort()) !== JSON.stringify(expected)
+    ) {
+      throw new Error(
+        `The release has ${expected.join(', ')} but lists ${Object.keys(names).sort().join(', ')}`,
+      )
+    }
+    for (const file of expected) {
+      if (names[file] !== sha256(fs.readFileSync(path.join(outDir, file)))) {
+        throw new Error(`${file} does not have the hash the release lists`)
+      }
+    }
+  }
+  listed(sums, [CHECKSUMS])
+  listed(manifest.assets, [CHECKSUMS, MANIFEST])
+
+  const addresses: AddressesFile = JSON.parse(read('addresses.json'))
+  const config: ReleaseConfig = JSON.parse(read('instances.json'))
+  const contracts: Record<string, ContractBuild> = Object.fromEntries(
+    Object.values(config.production).map(({ contract }) => {
+      const name = contractName(contract)
+      const artifact = JSON.parse(read(`${name}.artifact.json`))
+      return [
+        contract,
+        {
+          abi: artifact.abi,
+          placeholderCodeHash: manifest.contracts[name].placeholderCodeHash,
+          creationCode: artifact.bytecode.object,
+          codeVersion: manifest.contracts[name].codeVersion,
+        },
+      ]
+    }),
+  )
+  const derived = deriveRelease({
+    config,
+    salts: JSON.parse(read('salts.json')),
+    version: addresses.version,
+    contracts,
+    prefix,
+  })
+  if (
+    JSON.stringify(derived.production) !== JSON.stringify(addresses.production)
+  ) {
+    throw new Error(
+      'addresses.json does not follow from the other release assets',
+    )
+  }
+}
+
+/** Stamps the tree, writes release/addresses.json and dist/, returns a summary */
+export function buildRelease(options: BuildOptions): string {
+  const { rootDir, version, previous } = options
+  const outDir = options.outDir ?? path.join(rootDir, 'dist')
+  const inRoot = (...parts: string[]): string => path.join(rootDir, ...parts)
+  const instancesFile = fs.readFileSync(inRoot('release', 'instances.json'))
+  const saltsFile = fs.readFileSync(inRoot('release', 'salts.json'))
+  const config: ReleaseConfig = JSON.parse(instancesFile.toString())
+  const salts: SaltsConfig = JSON.parse(saltsFile.toString())
+
+  if (!SEMVER_REGEX.test(version)) {
+    throw new Error(`${version} is not a valid x.y.z version`)
+  }
+  validateConfig(config, salts)
+
+  const released = Array.from(
+    new Set(Object.values(config.production).map(({ contract }) => contract)),
+  )
+  const names = [...released, ...(config.interfaces ?? [])].map(contractName)
+  if (new Set(names).size !== names.length) {
+    throw new Error(
+      `Two released contracts share a name: ${names.join(', ')}. Assets are named after the contract`,
+    )
+  }
+  for (const contract of released) {
+    const stamped = readVersion(
+      fs.readFileSync(inRoot(sourcePath(contract)), 'utf8'),
+    )
+    if (stamped !== PLACEHOLDER_VERSION) {
+      throw new Error(
+        `${sourcePath(contract)}: version() is ${stamped}, not the placeholder ${PLACEHOLDER_VERSION}. A release is built from unstamped source`,
+      )
+    }
+  }
+
+  forgeBuild(rootDir)
+  const placeholderCodeHashes = Object.fromEntries(
+    released.map((contract) => [
+      contract,
+      keccak256(readArtifact(rootDir, contract).bytecode.object),
+    ]),
+  )
+  const versions = codeVersions(
+    config,
+    placeholderCodeHashes,
+    version,
+    previous,
+  )
+  for (const contract of released) {
+    const file = inRoot(sourcePath(contract))
+    fs.writeFileSync(
+      file,
+      writeVersion(fs.readFileSync(file, 'utf8'), versions[contract]),
+    )
+  }
+
+  forgeBuild(rootDir)
+  const artifacts = Object.fromEntries(
+    released.map((contract) => [contract, readArtifact(rootDir, contract)]),
+  )
+  const addresses = deriveRelease({
+    config,
+    salts,
+    version,
+    previous,
+    prefix: options.prefix,
+    contracts: Object.fromEntries(
+      released.map((contract) => [
+        contract,
+        {
+          abi: artifacts[contract].abi,
+          placeholderCodeHash: placeholderCodeHashes[contract],
+          creationCode: artifacts[contract].bytecode.object,
+          codeVersion: versions[contract],
+        },
+      ]),
+    ),
+  })
+  fs.writeFileSync(inRoot('release', 'addresses.json'), json(addresses))
+
+  const assets: Record<string, string | Buffer> = {
+    'addresses.json': json(addresses),
+    'instances.json': instancesFile,
+    'salts.json': saltsFile,
+  }
+  for (const contract of released) {
+    const name = contractName(contract)
+    const {
+      abi,
+      bytecode,
+      deployedBytecode,
+      methodIdentifiers,
+      storageLayout,
+    } = artifacts[contract]
+    assets[`${name}.abi.json`] = json(abi)
+    assets[`${name}.artifact.json`] = json({
+      contract,
+      codeVersion: versions[contract],
+      abi,
+      bytecode: {
+        object: bytecode.object,
+        linkReferences: bytecode.linkReferences,
+      },
+      deployedBytecode: {
+        object: deployedBytecode.object,
+        immutableReferences: deployedBytecode.immutableReferences ?? {},
+        linkReferences: deployedBytecode.linkReferences,
+      },
+      methodIdentifiers,
+      storageLayout,
+    })
+    assets[`${name}.standard-json-input.json`] = standardJsonInput(
+      rootDir,
+      contract,
+      artifacts[contract],
+    )
+  }
+  for (const contract of config.interfaces ?? []) {
+    assets[`${contractName(contract)}.abi.json`] = json(
+      readArtifact(rootDir, contract).abi,
+    )
+  }
+
+  const forge = run('forge', ['--version'], { cwd: rootDir })
+  const yarnLock = inRoot('yarn.lock')
+  const manifest: Manifest = {
+    schema: 1,
+    version,
+    previousVersion: addresses.previousVersion,
+    source: {
+      repository: REPOSITORY,
+      commit: options.commit,
+      deployTag: `deploy/v${version}`,
+    },
+    toolchain: {
+      solc: COMPILER.version,
+      foundry: [/Version: (\S+)/, /Commit SHA: (\S+)/]
+        .map((pattern) => forge.match(pattern)?.[1] ?? 'unknown')
+        .join(' '),
+      yarnLockSha256: fs.existsSync(yarnLock)
+        ? sha256(fs.readFileSync(yarnLock))
+        : null,
+    },
+    compiler: COMPILER.settings,
+    derivation: {
+      domain: DERIVATION_DOMAIN,
+      vanityPrefix: addresses.vanityPrefix,
+    },
+    factories: { createx: CREATEX },
+    deployer: config.deployer,
+    contracts: Object.fromEntries(
+      released.map((contract) => [
+        contractName(contract),
+        {
+          sourceName: sourcePath(contract),
+          codeVersion: versions[contract],
+          placeholderCodeHash: placeholderCodeHashes[contract],
+          creationCodeHash: keccak256(artifacts[contract].bytecode.object),
+        },
+      ]),
+    ),
+    assets: Object.fromEntries(
+      Object.keys(assets)
+        .sort()
+        .map((file) => [file, sha256(assets[file])]),
+    ),
+  }
+  assets[MANIFEST] = json(manifest)
+  assets[CHECKSUMS] = Object.keys(assets)
+    .sort()
+    .map((file) => `${sha256(assets[file])}  ${file}\n`)
+    .join('')
+
+  fs.rmSync(outDir, { recursive: true, force: true })
+  fs.mkdirSync(outDir, { recursive: true })
+  for (const [file, content] of Object.entries(assets)) {
+    fs.writeFileSync(path.join(outDir, file), content)
+  }
+  verifyDist(outDir, options.prefix)
+
+  return summarize(addresses, previous)
+}
+
+export function main(argv: string[]): void {
+  const { values } = parseArgs({
+    args: argv.slice(2),
+    options: {
+      version: { type: 'string' },
+      commit: { type: 'string' },
+      previous: { type: 'string' },
+      summary: { type: 'string' },
+    },
+  })
+  if (!values.version || !values.commit) {
+    throw new Error(
+      'Usage: yarn release:build --version <x.y.z> --commit <sha> [--previous <addresses.json>] [--summary <file>]',
+    )
+  }
+  const summary = buildRelease({
+    rootDir: process.cwd(),
+    version: values.version,
+    commit: values.commit,
+    previous: values.previous
+      ? JSON.parse(fs.readFileSync(values.previous, 'utf8'))
+      : undefined,
+  })
+  if (values.summary) fs.appendFileSync(values.summary, summary)
+  console.log(summary)
+}
+
+if (require.main === module) {
+  main(process.argv)
+}

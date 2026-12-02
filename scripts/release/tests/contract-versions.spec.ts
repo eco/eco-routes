@@ -1,7 +1,11 @@
 import * as fs from 'fs'
-import * as os from 'os'
 import * as path from 'path'
-import { updateSolidityVersions, VERSIONED_CONTRACTS } from '../update-versions'
+import {
+  PLACEHOLDER_VERSION,
+  readVersion,
+  VERSIONED_CONTRACTS,
+  writeVersion,
+} from '../versions'
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
 
@@ -57,38 +61,18 @@ describe('contract versions', () => {
     },
   )
 
-  describe('release rewrite', () => {
-    let rootDir: string
+  // The release compares contracts as they compile with the placeholder, so
+  // a real version committed here would look like a code change
+  it.each(VERSIONED_CONTRACTS)(
+    'carries the placeholder version in %s, in a shape a release can stamp',
+    (file) => {
+      const before = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')
+      const after = writeVersion(before, '9.9.9').split('\n')
 
-    beforeEach(() => {
-      rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'contract-versions-'))
-      fs.cpSync(
-        path.join(REPO_ROOT, 'contracts'),
-        path.join(rootDir, 'contracts'),
-        { recursive: true },
+      expect(readVersion(before)).toBe(PLACEHOLDER_VERSION)
+      expect(after.filter((line, i) => line !== before.split('\n')[i])).toEqual(
+        ['        return "9.9.9";'],
       )
-    })
-
-    afterEach(() => {
-      fs.rmSync(rootDir, { recursive: true, force: true })
-    })
-
-    it('writes the released version into every deployed contract and changes nothing else', () => {
-      const updated = updateSolidityVersions(rootDir, '9.9.9')
-
-      expect(deployedSources(rootDir, updated)).toEqual(VERSIONED_CONTRACTS)
-      for (const file of VERSIONED_CONTRACTS) {
-        const before = fs
-          .readFileSync(path.join(REPO_ROOT, file), 'utf8')
-          .split('\n')
-        const after = fs
-          .readFileSync(path.join(rootDir, file), 'utf8')
-          .split('\n')
-        expect(after).toHaveLength(before.length)
-        expect(after.filter((line, i) => line !== before[i])).toEqual([
-          '        return "9.9.9";',
-        ])
-      }
-    })
-  })
+    },
+  )
 })

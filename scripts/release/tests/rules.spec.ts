@@ -1,0 +1,348 @@
+import { pad, zeroAddress, type AbiParameter } from 'viem'
+import { encodeArgs } from '../args'
+import {
+  isChainInvariant,
+  type ReleaseConfig,
+  type SaltsConfig,
+} from '../config'
+import { validateConfig } from '../rules'
+
+const DEPLOYER = '0x1111111111111111111111111111111111111111'
+
+const config = (): ReleaseConfig => ({
+  schema: 1,
+  deployer: DEPLOYER,
+  production: {
+    Portal: {
+      contract: 'contracts/Portal.sol:Portal',
+      args: { nativeErc20: zeroAddress },
+    },
+    LocalProver: {
+      contract: 'contracts/prover/LocalProver.sol:LocalProver',
+      args: { portal: '@Portal' },
+    },
+    HyperProver: {
+      contract: 'contracts/prover/HyperProver.sol:HyperProver',
+      args: {
+        portal: '@Portal',
+        provers: ['@self', '$solana_hyper_prover'],
+        domainConfig: [{ domain: 1, chainId: 1 }],
+      },
+      deployArgs: ['mailbox'],
+    },
+    CCTPProver: {
+      contract: 'contracts/prover/CCTPProver.sol:CCTPProver',
+      args: {
+        portal: '@Portal',
+        provers: ['@self', '$solana_cctp_prover'],
+        domainConfig: [{ domain: 5, chainId: 1399811149 }],
+        maxPairsConfig: [{ domain: 5, maxPairs: 24 }],
+      },
+      deployArgs: ['transmitter'],
+    },
+    PolymerProver: {
+      contract: 'contracts/prover/PolymerProver.sol:PolymerProver',
+      args: {
+        _portal: '@Portal',
+        _maxLogDataSize: 2048,
+        _solanaPolymerChainId: 2,
+        _solanaChainId: 1399811149,
+        _proverAddresses: ['@self', '$solana_polymer_prover'],
+      },
+      deployArgs: ['_crossL2ProverV2'],
+    },
+    AggregatorProver: {
+      contract: 'contracts/prover/AggregatorProver.sol:AggregatorProver',
+      args: { members: ['@HyperProver', '@CCTPProver', '@PolymerProver'] },
+    },
+  },
+})
+
+const salts = (): SaltsConfig => ({
+  schema: 1,
+  production: {
+    Portal: { salt: 0 },
+    LocalProver: { salt: 0, chains: {} },
+    HyperProver: { salt: 0 },
+    CCTPProver: { salt: 0 },
+    PolymerProver: { salt: 0 },
+    AggregatorProver: { salt: 0, chains: {} },
+  },
+})
+
+/** The problems validateConfig reports after `change` is applied */
+function problems(
+  change: (config: ReleaseConfig, salts: SaltsConfig) => void,
+): string {
+  const changed = config()
+  const changedSalts = salts()
+  change(changed, changedSalts)
+  try {
+    validateConfig(changed, changedSalts)
+  } catch (error) {
+    return (error as Error).message
+  }
+  return ''
+}
+
+describe('validateConfig', () => {
+  it('accepts a configuration that breaks no rule', () => {
+    expect(problems(() => undefined)).toBe('')
+  })
+
+  it('refuses a missing or zero deployer', () => {
+    expect(problems((c) => (c.deployer = zeroAddress))).toContain(
+      'deployer must be the address that deploys every instance',
+    )
+  })
+
+  it('refuses an instance without a salts entry, and an entry without an instance', () => {
+    expect(problems((_, s) => delete s.production.HyperProver)).toContain(
+      'HyperProver: no entry in release/salts.json',
+    )
+    expect(problems((_, s) => (s.production.Old = { salt: 0 }))).toContain(
+      'Old: release/salts.json names an instance that release/instances.json does not have',
+    )
+  })
+
+  it('refuses a per-chain salt on a contract that must have one address', () => {
+    for (const name of ['Portal', 'HyperProver']) {
+      expect(
+        problems((_, s) => (s.production[name].chains = { '8453': 1 })),
+      ).toContain(
+        `${name}: this contract must have one address on every chain, so it takes no per-chain salt. Raise its own salt to move it on every chain`,
+      )
+    }
+  })
+
+  it('refuses per-chain arguments on a contract that must have one address', () => {
+    expect(
+      problems(
+        (c) =>
+          (c.production.HyperProver.chains = {
+            '8453': { args: { domainConfig: [] } },
+          }),
+      ),
+    ).toContain(
+      'HyperProver: this contract must have one address on every chain, so it takes no per-chain arguments. Raise its salt in release/salts.json to move it on every chain',
+    )
+  })
+
+  it('requires the chains block that shows a per-chain salt is possible', () => {
+    expect(
+      problems((_, s) => delete s.production.LocalProver.chains),
+    ).toContain(
+      'LocalProver: add "chains": {} in release/salts.json; this contract can have a salt per chain',
+    )
+  })
+
+  it('refuses a reference to something that is not an instance', () => {
+    expect(
+      problems((c) => (c.production.LocalProver.args.portal = '@Gateway')),
+    ).toContain('LocalProver: @Gateway is not an instance')
+  })
+
+  it('refuses instances that refer to each other', () => {
+    expect(
+      problems((c) => {
+        c.production.HyperProver.args.provers = ['@self', '@CCTPProver']
+        c.production.CCTPProver.args.provers = ['@self', '@HyperProver']
+      }),
+    ).toMatch(/HyperProver -> CCTPProver -> HyperProver refer to each other/)
+  })
+
+  it('refuses a whitelist with a repeated entry or more than 20', () => {
+    expect(
+      problems(
+        (c) => (c.production.HyperProver.args.provers = ['@self', '@self']),
+      ),
+    ).toContain('HyperProver: provers lists an entry twice')
+    expect(
+      problems(
+        (c) =>
+          (c.production.PolymerProver.args._proverAddresses = Array.from(
+            { length: 21 },
+            (_, i) => pad(`0x${(i + 1).toString(16)}`),
+          )),
+      ),
+    ).toContain('PolymerProver: _proverAddresses has more than 20 entries')
+  })
+
+  it('refuses an aggregator member whose proofs attest no destination', () => {
+    expect(
+      problems(
+        (c) => (c.production.AggregatorProver.args.members = ['@Portal']),
+      ),
+    ).toContain(
+      'AggregatorProver: member @Portal is a Portal, whose proofs carry no bridge-attested destination',
+    )
+    expect(
+      problems(
+        (c) => (c.production.AggregatorProver.args.members = ['@LocalProver']),
+      ),
+    ).toContain('AggregatorProver: @LocalProver can have another address')
+  })
+
+  it('refuses an aggregator member that is not an instance of the release', () => {
+    expect(
+      problems(
+        (c) => (c.production.AggregatorProver.args.members = [DEPLOYER]),
+      ),
+    ).toContain(
+      `AggregatorProver: member "${DEPLOYER}" must be an instance of this release, written @Name`,
+    )
+  })
+
+  it('refuses more than 8 aggregator members, and none', () => {
+    expect(
+      problems((c) => (c.production.AggregatorProver.args.members = [])),
+    ).toContain('AggregatorProver: members must have 1 to 8 entries')
+  })
+
+  it('refuses a Hyperlane member without its lanes written out', () => {
+    expect(
+      problems((c) => (c.production.HyperProver.args.domainConfig = [])),
+    ).toContain(
+      'AggregatorProver: member @HyperProver needs a non-empty domainConfig',
+    )
+  })
+
+  it('applies the member rules to the members of one chain', () => {
+    expect(
+      problems(
+        (c) =>
+          (c.production.AggregatorProver.chains = {
+            '480': { args: { members: ['@Portal'] } },
+          }),
+      ),
+    ).toContain('AggregatorProver on chain 480: member @Portal is a Portal')
+  })
+
+  it('refuses a CCTPProver without a cap on the Solana lane', () => {
+    expect(
+      problems(
+        (c) =>
+          (c.production.CCTPProver.args.maxPairsConfig = [
+            { domain: 6, maxPairs: 24 },
+          ]),
+      ),
+    ).toContain('CCTPProver: maxPairsConfig must cap domain 5 (Solana)')
+  })
+
+  it('refuses a PolymerProver without both Solana chain ids', () => {
+    expect(
+      problems((c) => (c.production.PolymerProver.args._solanaChainId = 0)),
+    ).toContain('PolymerProver: _solanaChainId must be set and not 0')
+    expect(
+      problems(
+        (c) => delete c.production.PolymerProver.args._solanaPolymerChainId,
+      ),
+    ).toContain('PolymerProver: _solanaPolymerChainId must be set and not 0')
+  })
+})
+
+describe('encodeArgs', () => {
+  const PROVERS: AbiParameter[] = [{ name: 'provers', type: 'bytes32[]' }]
+  const SELF_ADDRESS = '0x2222222222222222222222222222222222222222'
+  const PROGRAM =
+    '0x0101010101010101010101010101010101010101010101010101010101010101'
+  const args = { provers: ['@self', '$solana_hyper_prover'] }
+  const words = (encoded: string): string[] =>
+    (encoded.slice(2).match(/.{64}/g) ?? []).slice(2).map((word) => `0x${word}`)
+
+  it('writes an instance address into a bytes32 and a deployment input as given', () => {
+    const encoded = encodeArgs(PROVERS, args, {
+      addresses: {},
+      self: SELF_ADDRESS,
+      inputs: { solana_hyper_prover: PROGRAM },
+    })
+
+    expect(words(encoded)).toEqual([pad(SELF_ADDRESS), PROGRAM])
+  })
+
+  it('refuses to encode for a deployment that lacks an input', () => {
+    expect(() =>
+      encodeArgs(PROVERS, args, {
+        addresses: {},
+        self: SELF_ADDRESS,
+        inputs: {},
+      }),
+    ).toThrow('$solana_hyper_prover was not given')
+  })
+
+  describe('a list without the chain deployed to', () => {
+    const DOMAIN_CONFIG: AbiParameter[] = [
+      {
+        name: 'domainConfig',
+        type: 'tuple[]',
+        components: [
+          { name: 'domain', type: 'uint64' },
+          { name: 'chainId', type: 'uint64' },
+        ],
+      } as AbiParameter,
+    ]
+    const table = {
+      domainConfig: {
+        $withoutOwnChain: [
+          { domain: 0, chainId: 1 },
+          { domain: 6, chainId: 8453 },
+          { domain: 5, chainId: '1399811149' },
+        ],
+      },
+    }
+    const encode = (chainId?: number): string =>
+      encodeArgs(DOMAIN_CONFIG, table, { addresses: {}, chainId })
+
+    it('drops the entry of that chain and keeps the order of the others', () => {
+      expect(encode(8453)).toBe(
+        encodeArgs(
+          DOMAIN_CONFIG,
+          {
+            domainConfig: [
+              { domain: 0, chainId: 1 },
+              { domain: 5, chainId: 1399811149 },
+            ],
+          },
+          { addresses: {} },
+        ),
+      )
+    })
+
+    it('is the whole list on a chain it does not name, and at release time', () => {
+      expect(encode(10)).toBe(encode())
+      expect(encode()).not.toBe(encode(1))
+    })
+
+    it('makes the constructor input differ by chain', () => {
+      const instance = { contract: 'contracts/X.sol:X', args: table }
+
+      expect(isChainInvariant(instance, instance.args)).toBe(false)
+      expect(
+        isChainInvariant(instance, {
+          domainConfig: [{ domain: 0, chainId: 1 }],
+        }),
+      ).toBe(true)
+    })
+
+    it('counts as a domain table for the member rules', () => {
+      expect(
+        problems(
+          (c) =>
+            (c.production.HyperProver.args.domainConfig = {
+              $withoutOwnChain: [{ domain: 1, chainId: 1 }],
+            }),
+        ),
+      ).toBe('')
+    })
+  })
+
+  it('refuses an instance address where the parameter is not an address', () => {
+    expect(() =>
+      encodeArgs(
+        [{ name: 'minGasLimit', type: 'uint256' }],
+        { minGasLimit: '@self' },
+        { addresses: {}, self: SELF_ADDRESS },
+      ),
+    ).toThrow('@self cannot fill a uint256')
+  })
+})

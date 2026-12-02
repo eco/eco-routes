@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "production": {
+    "Portal": { "salt": 0 },
+    "IntentChainer": { "salt": 0, "chains": {} },
+    "LocalProver": { "salt": 0, "chains": {} },
+    "HyperProver": { "salt": 0 },
+    "LayerZeroProver": { "salt": 0 },
+    "PolymerProver": { "salt": 0 },
+    "CCTPProver": { "salt": 0 },
+    "CCIPProver": { "salt": 0 },
+    "MetaProver": { "salt": 0 },
+    "AggregatorProver": { "salt": 0, "chains": {} }
+  }
+}
