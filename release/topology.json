@@ -7,9 +7,8 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
-      "CCTPProver",
       "CCIPProver",
+      "CCTPProver",
       "AggregatorProver"
     ]
   },
@@ -21,7 +20,6 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
       "CCTPProver",
       "AggregatorProver"
     ]
@@ -44,7 +42,6 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
       "CCTPProver",
       "AggregatorProver"
     ]
@@ -57,7 +54,6 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
       "CCTPProver",
       "AggregatorProver"
     ]
@@ -70,7 +66,6 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
       "CCTPProver",
       "AggregatorProver"
     ]
@@ -93,7 +88,6 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
       "CCTPProver",
       "AggregatorProver"
     ]
@@ -106,7 +100,6 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
       "CCTPProver",
       "AggregatorProver"
     ]
@@ -117,8 +110,8 @@
       "Portal",
       "IntentChainer",
       "LocalProver",
-      "HyperProver",
       "CCIPProver",
+      "HyperProver",
       "AggregatorProver"
     ]
   },
@@ -140,7 +133,6 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
       "CCTPProver",
       "AggregatorProver"
     ]
@@ -153,9 +145,8 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
-      "CCTPProver",
       "CCIPProver",
+      "CCTPProver",
       "AggregatorProver"
     ]
   },
@@ -167,7 +158,6 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
       "CCTPProver",
       "AggregatorProver"
     ]
@@ -190,7 +180,6 @@
       "LocalProver",
       "HyperProver",
       "LayerZeroProver",
-      "PolymerProver",
       "CCTPProver",
       "AggregatorProver"
     ]
@@ -222,7 +211,6 @@
       "LocalProverTron",
       "HyperProverTron",
       "LayerZeroProverTron",
-      "PolymerProverTron",
       "AggregatorProverTron"
     ]
   }

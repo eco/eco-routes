@@ -152,6 +152,9 @@ If an aggregator is listed, the chain must also list its member provers.
 Adding or removing a target needs a new release, but does not itself move
 an address. RPC, confirmation and fee settings are still deployment inputs.
 
+The launch topology lists each chain's local prover separately from its
+aggregator members. Polymer and Meta artifacts ship without deployment targets.
+
 The release publishes `service-addresses.json` with the resolved addresses,
 including chain overrides. Services can stage config from that file, but
 should activate it only after deployment verifies the targets they use.
