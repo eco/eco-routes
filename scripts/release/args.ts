@@ -36,6 +36,8 @@ export interface ArgContext {
   self?: Address
   /** Values of the `$name` inputs. Without it they encode as zero. */
   inputs?: Record<string, Hex>
+  /** Leave a `$name` that `inputs` does not give as written, instead of encoding it as zero */
+  keepInputs?: boolean
   /** The chain deployed to. Without it no list entry is left out. */
   chainId?: number
 }
@@ -121,10 +123,11 @@ function coerce(
     return addressAs(parameter, address, value)
   }
   if (typeof value === 'string' && value.startsWith('$')) {
+    const input = context.inputs?.[value.slice(1)]
+    if (input !== undefined) return input
+    if (context.keepInputs) return value
     if (!context.inputs) return zeroOf(parameter, value)
-    const input = context.inputs[value.slice(1)]
-    if (input === undefined) throw new Error(`${value} was not given`)
-    return input
+    throw new Error(`${value} was not given`)
   }
   if (/^u?int\d*$/.test(parameter.type)) {
     const number = integer(value)
@@ -153,4 +156,46 @@ export function encodeArgs(
     return coerce(input, value, context)
   })
   return encodeAbiParameters(inputs, values)
+}
+
+/** A coerced value in the shape of its parameter: structs by field name, whole numbers as decimal strings */
+function shaped(parameter: Component, value: unknown): unknown {
+  const array = parameter.type.match(/^(.*)\[\d*\]$/)
+  if (array) {
+    return (value as unknown[]).map((item) =>
+      shaped({ ...parameter, type: array[1] }, item),
+    )
+  }
+  if (parameter.type === 'tuple') {
+    return Object.fromEntries(
+      (parameter.components ?? []).map((component, index) => [
+        component.name,
+        shaped(component, (value as unknown[])[index]),
+      ]),
+    )
+  }
+  return typeof value === 'bigint' ? value.toString() : value
+}
+
+/**
+ * The constructor arguments a deployment passes, as JSON, by parameter name.
+ * A parameter `args` leaves out, or a `$name` that `context.inputs` does not
+ * give, is a deployment input and stays `$name`.
+ */
+export function resolveArgs(
+  inputs: readonly AbiParameter[],
+  args: Args,
+  context: ArgContext,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    inputs.map((input) => {
+      const name = input.name ?? ''
+      const value = args[name]
+      if (value === undefined) return [name, `$${name}`]
+      return [
+        name,
+        shaped(input, coerce(input, value, { ...context, keepInputs: true })),
+      ]
+    }),
+  )
 }

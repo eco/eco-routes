@@ -117,6 +117,7 @@ describe('buildRelease', () => {
       'salts.json',
       'service-addresses.json',
       'topology.json',
+      'wiring.json',
     ])
     expect(first.summary).toContain('| Portal | 1.0.0 |')
     expect(first.summary).toContain('| new |')
@@ -145,6 +146,46 @@ describe('buildRelease', () => {
         '11': { Portal: Portal.address },
       },
     })
+  })
+
+  it('publishes what each chain wires every constructor to, deployment inputs left as $name', () => {
+    const { Portal, HyperProver, AggregatorProver } = first.addresses.production
+    const wiring = JSON.parse(dist(firstRoot)['wiring.json'])
+    const contract = (name: string) => `contracts/${name}.sol:${name}`
+
+    expect(wiring.version).toBe('1.0.0')
+    expect(wiring.chains['10']).toEqual({
+      name: 'Optimism',
+      contracts: {
+        Portal: {
+          contract: contract('Portal'),
+          codeVersion: '1.0.0',
+          address: Portal.address,
+          constructor: {
+            nativeErc20: '0x0000000000000000000000000000000000000000',
+          },
+        },
+        HyperProver: {
+          contract: contract('HyperProver'),
+          codeVersion: '1.0.0',
+          address: HyperProver.address,
+          constructor: {
+            mailbox: '$mailbox',
+            portal: Portal.address,
+            provers: [pad(HyperProver.address), '$solana_hyper_prover'],
+            domainConfig: [{ domain: '1', chainId: '1' }],
+          },
+        },
+        AggregatorProver: {
+          contract: contract('AggregatorProver'),
+          codeVersion: '1.0.0',
+          address: AggregatorProver.chains['10'].address,
+          constructor: { members: [pad(HyperProver.address)] },
+        },
+      },
+    })
+    expect(Object.keys(wiring.chains['11'].contracts)).toEqual(['Portal'])
+    expect(wiring.solana).toBeUndefined()
   })
 
   it('moves only a salted HyperProver and its dependent aggregators', () => {

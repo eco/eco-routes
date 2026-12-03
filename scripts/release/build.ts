@@ -19,6 +19,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { parseArgs } from 'util'
 import { keccak256, type Abi, type Address, type Hex } from 'viem'
+import { constructorInputs, resolveArgs } from './args'
 import {
   argsOn,
   contractName,
@@ -76,6 +77,7 @@ const MANIFEST = 'release-manifest.json'
 const CHECKSUMS = 'SHA256SUMS'
 const TOPOLOGY = 'topology.json'
 const SERVICE_ADDRESSES = 'service-addresses.json'
+const WIRING = 'wiring.json'
 
 interface Artifact {
   abi: Abi
@@ -218,6 +220,83 @@ function serviceAddresses(topology: Topology, addresses: AddressesFile) {
         ),
       ]),
     ),
+  }
+}
+
+/**
+ * What each chain's released contracts are wired to, for integrators who pin
+ * them: every constructor argument as the deployment passes it, with each
+ * reference resolved to the address on that chain. A `$name` value is a
+ * deployment input, such as a bridge endpoint.
+ */
+function wiring(
+  config: ReleaseConfig,
+  topology: Topology,
+  addresses: AddressesFile,
+  abis: Record<string, Abi>,
+  programIds?: Buffer,
+) {
+  const on = (name: string, chain: string) => {
+    const record = addresses.production[name]
+    return record.chains[chain] ?? record
+  }
+
+  return {
+    schema: 1,
+    version: addresses.version,
+    chains: Object.fromEntries(
+      Object.entries(topology).map(([chain, { name, instances }]) => [
+        chain,
+        {
+          name,
+          contracts: Object.fromEntries(
+            instances.map((instanceName) => {
+              const instance = config.production[instanceName]
+              const { address, codeVersion } = on(instanceName, chain)
+              const constructor = resolveArgs(
+                constructorInputs(abis[instance.contract]),
+                argsOn(instance, chain),
+                {
+                  addresses: Object.fromEntries(
+                    Object.keys(config.production).map((other) => [
+                      other,
+                      on(other, chain).address,
+                    ]),
+                  ),
+                  self: address,
+                  chainId: Number(chain),
+                  ...(instance.tvm
+                    ? { inputs: { deployer: addresses.deployer } }
+                    : {}),
+                },
+              )
+
+              return [
+                instanceName,
+                {
+                  contract: instance.contract,
+                  codeVersion,
+                  address,
+                  constructor,
+                },
+              ]
+            }),
+          ),
+        },
+      ]),
+    ),
+    ...(programIds && {
+      solana: {
+        programs: Object.fromEntries(
+          Object.entries(
+            JSON.parse(programIds.toString('utf8')) as Record<
+              string,
+              { address: string }
+            >,
+          ).map(([program, { address }]) => [program, address]),
+        ),
+      },
+    }),
   }
 }
 
@@ -464,6 +543,7 @@ export function verifyDist(outDir: string, prefix?: string): void {
     'salts.json',
     TOPOLOGY,
     SERVICE_ADDRESSES,
+    WIRING,
   ].filter((file) => !files.includes(file))
   if (missing.length > 0) {
     throw new Error(`The release lacks ${missing.join(', ')}`)
@@ -525,6 +605,15 @@ export function verifyDist(outDir: string, prefix?: string): void {
     throw new Error(
       `${SERVICE_ADDRESSES} does not follow from the release topology`,
     )
+  }
+  const abis = Object.fromEntries(
+    Object.entries(contracts).map(([contract, { abi }]) => [contract, abi]),
+  )
+  if (
+    read(WIRING) !==
+    json(wiring(config, topology, addresses, abis, svm?.programIds))
+  ) {
+    throw new Error(`${WIRING} does not follow from the other release assets`)
   }
   if (
     JSON.stringify(manifest.svm) !==
@@ -639,6 +728,17 @@ export function buildRelease(options: BuildOptions): string {
     'salts.json': saltsFile,
     [TOPOLOGY]: topologyFile,
     [SERVICE_ADDRESSES]: json(service),
+    [WIRING]: json(
+      wiring(
+        config,
+        topology,
+        addresses,
+        Object.fromEntries(
+          released.map((contract) => [contract, artifacts[contract].abi]),
+        ),
+        svm?.programIds,
+      ),
+    ),
     ...(svm && {
       [SVM_PROGRAM_IDS]: svm.programIds,
       [RESOLVED_INSTANCES]: json(config),
