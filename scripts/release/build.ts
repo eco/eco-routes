@@ -26,6 +26,7 @@ import {
   type Abi,
   type Address,
   type Hex,
+  zeroAddress,
 } from 'viem'
 import { constructorInputs, encodeArgs, resolveArgs } from './args'
 import {
@@ -251,18 +252,28 @@ function serviceAddresses(topology: Topology, addresses: AddressesFile) {
 }
 
 /**
- * The Portal and what its constructor creates. Vault before Executor:
- * `IntentSource(address(new Vault()), …)` is evaluated before `Inbox`'s
- * `executor = new Executor()`. test/release/PortalCreates.t.sol pins this
- * order and the vault address formula.
+ * The Portal and what its constructor creates, at the Portal's CREATE nonce.
+ * Vault before Executor: `IntentSource(address(new Vault()), …)` is
+ * evaluated before `Inbox`'s `executor = new Executor()`.
+ * test/release/PortalCreates.t.sol pins this order and the vault address
+ * formula. Each one's only immutable is its creator, the Portal.
  */
 const PORTAL = 'contracts/Portal.sol:Portal'
-const PORTAL_CREATE_NONCE = { vaultImplementation: 1n, executor: 2n } as const
+const PORTAL_CREATES = {
+  vaultImplementation: {
+    nonce: 1n,
+    contract: 'contracts/vault/Vault.sol:Vault',
+  },
+  executor: { nonce: 2n, contract: 'contracts/Executor.sol:Executor' },
+} as const
+type PortalCreation = keyof typeof PORTAL_CREATES
+const PORTAL_CREATIONS = Object.keys(PORTAL_CREATES) as PortalCreation[]
 /** Every intent's vault is this proxy, CREATE2'd by the Portal with the intent hash as salt */
 const VAULT_PROXY = 'contracts/vault/Proxy.sol:Proxy'
 
 /** Executes each release init code; see the script */
 const RUNTIME_CODE_SCRIPT = path.join(__dirname, 'RuntimeCode.s.sol')
+const BYTES32 = /^0x[0-9a-f]{64}$/
 
 /**
  * What only the compiler and the EVM tell, so `verifyDist` reads it back from
@@ -274,7 +285,23 @@ interface Executed {
   vaultProxyCreationCode?: Hex
   /** Chain ID → instance → hash of the runtime code its init code leaves */
   runtimeCodeHashes: Record<string, Record<string, Hex>>
+  /** Chain ID → what that chain's Portal creates → hash of its runtime code */
+  creationCodeHashes: Record<string, Partial<Record<PortalCreation, Hex>>>
 }
+
+/** One init code to execute, and where its runtime code hash belongs */
+interface CodeRun {
+  chain: string
+  /** The instance it deploys, or what the chain's Portal (by instance) creates */
+  of: { instance: string } | { creation: PortalCreation; portal: string }
+  /** The creating address, when the code stores it */
+  deployer?: Address
+  initCode: Hex
+  dependencies: Address[]
+}
+
+/** Where a runtime code hash belongs */
+type CodeSlot = Pick<CodeRun, 'chain' | 'of'>
 
 /** Every instance's address on one chain, as `@Name` resolves there */
 function addressesOn(
@@ -367,52 +394,78 @@ function wireChain(
           address,
           ...(runtimeCodeHash && { runtimeCodeHash }),
           constructor,
-          ...(instance.contract === PORTAL &&
-            !instance.tvm &&
-            portalCreations(address, executed.vaultProxyCreationCode)),
+          ...(isEvmPortal(instance) &&
+            portalCreations(address, executed, chain)),
         },
       ]
     }),
   )
 }
 
+function isEvmPortal(instance: ReleaseConfig['production'][string]): boolean {
+  return instance.contract === PORTAL && !instance.tvm
+}
+
 /** What a Portal at `portal` creates, and where it puts each intent's vault */
-function portalCreations(portal: Address, vaultProxyCreationCode?: Hex) {
+function portalCreations(portal: Address, executed: Executed, chain: string) {
+  const { vaultProxyCreationCode } = executed
+
   if (!vaultProxyCreationCode) {
     throw new Error(`${PORTAL} is released without ${VAULT_PROXY}`)
   }
 
-  const vaultImplementation = getContractAddress({
-    from: portal,
-    nonce: PORTAL_CREATE_NONCE.vaultImplementation,
-  })
+  const creates = Object.fromEntries(
+    PORTAL_CREATIONS.map((creation) => [
+      creation,
+      {
+        address: getContractAddress({
+          from: portal,
+          nonce: PORTAL_CREATES[creation].nonce,
+        }),
+        runtimeCodeHash: executed.creationCodeHashes[chain]?.[creation],
+      },
+    ]),
+  ) as Record<PortalCreation, { address: Address; runtimeCodeHash?: Hex }>
 
   return {
-    creates: {
-      vaultImplementation,
-      executor: getContractAddress({
-        from: portal,
-        nonce: PORTAL_CREATE_NONCE.executor,
-      }),
-    },
+    creates,
     // A vault is CREATE2(deployer, salt: intent hash, initCodeHash)
     vaults: {
       deployer: portal,
       initCodeHash: keccak256(
         concat([
           vaultProxyCreationCode,
-          encodeAbiParameters([{ type: 'address' }], [vaultImplementation]),
+          encodeAbiParameters(
+            [{ type: 'address' }],
+            [creates.vaultImplementation.address],
+          ),
         ]),
       ),
     },
   }
 }
 
+/** The Eco programs every SVM release deploys; readiness checks the bridge provers */
+const SOLANA_CORE_PROGRAMS = [
+  'portal',
+  'intent_chainer',
+  'local_prover',
+  'aggregator_prover',
+]
+
 /** The pinned SVM release's program IDs by program, each checked to be a public key */
 function solanaPrograms(programIds: Buffer): Record<string, string> {
-  const programs: Record<string, unknown> = JSON.parse(
-    programIds.toString('utf8'),
+  // Object() so a null or scalar document reports the programs it lacks
+  const programs: Record<string, { address?: unknown }> = Object(
+    JSON.parse(programIds.toString('utf8')),
   )
+  const missing = SOLANA_CORE_PROGRAMS.filter(
+    (program) => !(program in programs),
+  )
+
+  if (missing.length > 0) {
+    throw new Error(`${SVM_PROGRAM_IDS} lacks ${missing.join(', ')}`)
+  }
 
   return Object.fromEntries(
     Object.keys(programs).map((program) => {
@@ -420,101 +473,222 @@ function solanaPrograms(programIds: Buffer): Record<string, string> {
         throw new Error(`${SVM_PROGRAM_IDS}: invalid program name ${program}`)
       }
 
-      return [
-        program,
-        readProgramId(
-          programs as Record<string, { address?: unknown }>,
-          program,
-        ).toBase58(),
-      ]
+      return [program, readProgramId(programs, program).toBase58()]
     }),
   )
 }
 
 /**
- * The runtime code hash of every EVM instance whose deployment the release
- * fixes completely: a CREATE2 instance (the same constructor input on each
- * chain it is listed on) with no deployment input. The init code is the one
- * its address commits to; `RUNTIME_CODE_SCRIPT` runs it on that chain's ID.
- * Instances with a deployment input store it in an immutable, and Tron's
- * TVM is not the EVM, so their deployed code is a deployment record.
+ * Where the release fixes deployed code completely, so its runtime code hash
+ * is published: each EVM CREATE2 instance (the same constructor input on
+ * each chain it is listed on) with no deployment input, and what each EVM
+ * Portal creates. Instances with a deployment input store it in an
+ * immutable, and Tron's TVM is not the EVM, so their deployed code is a
+ * deployment record.
  */
-function runtimeCodeHashes(
-  rootDir: string,
+function fixedCode(
   config: ReleaseConfig,
   topology: Topology,
   addresses: AddressesFile,
-  artifacts: Record<string, Artifact>,
-): Executed['runtimeCodeHashes'] {
-  const runs = Object.entries(topology).flatMap(([chain, { instances }]) =>
-    instances.flatMap((name) =>
-      runtimeCodeRun(config, addresses, artifacts, chain, name),
-    ),
-  )
+): CodeSlot[] {
+  return Object.entries(topology).flatMap(([chain, { instances }]) =>
+    instances.flatMap((name) => {
+      const instance = config.production[name]
+      const record = recordOn(addresses, name, chain)
+      const isFixed =
+        !instance.tvm &&
+        record.kind === 'create2' &&
+        (instance.deployArgs ?? []).length === 0
+      const own: CodeSlot[] = isFixed ? [{ chain, of: { instance: name } }] : []
 
-  if (runs.length === 0) return {}
+      if (!isEvmPortal(instance)) return own
 
-  const output = run(
-    'forge',
-    [
-      'script',
-      RUNTIME_CODE_SCRIPT,
-      '--root',
-      rootDir,
-      '--skip',
-      'test',
-      '--json',
-    ],
-    {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        RUNTIME_CODE_INPUT: encodeAbiParameters(
-          [{ type: 'uint256[]' }, { type: 'bytes[]' }, { type: 'address[][]' }],
-          [
-            runs.map(({ chain }) => BigInt(chain)),
-            runs.map(({ initCode }) => initCode),
-            runs.map(({ dependencies }) => dependencies),
-          ],
-        ),
-      },
-    },
-  )
-  const hashes = scriptReturns(output).match(/0x[0-9a-f]{64}/g) ?? []
-
-  if (hashes.length !== runs.length) {
-    throw new Error(
-      `${path.basename(RUNTIME_CODE_SCRIPT)} returned ${hashes.length} hashes for ${runs.length} init codes`,
-    )
-  }
-
-  return runs.reduce<Executed['runtimeCodeHashes']>(
-    (byChain, { chain, name }, index) => {
-      byChain[chain] = { ...byChain[chain], [name]: hashes[index] as Hex }
-
-      return byChain
-    },
-    {},
+      return [
+        ...own,
+        ...PORTAL_CREATIONS.map((creation) => ({
+          chain,
+          of: { creation, portal: name },
+        })),
+      ]
+    }),
   )
 }
 
-/** The init code of one instance on one chain, if the release fixes it completely */
-function runtimeCodeRun(
+const instanceKey = (chain: string, name: string): string => `${chain} ${name}`
+const creationKey = (chain: string, creation: string): string =>
+  `${chain} Portal creates ${creation}`
+
+/** How `verifyDist` compares the published hashes with `fixedCode` */
+function slotKey({ chain, of }: CodeSlot): string {
+  return 'instance' in of
+    ? instanceKey(chain, of.instance)
+    : creationKey(chain, of.creation)
+}
+
+/** Rejects published runtime code hashes that are not exactly `fixedCode`'s, each a bytes32 */
+function assertExecuted(slots: CodeSlot[], executed: Executed): void {
+  const published = [
+    ...Object.entries(executed.runtimeCodeHashes).flatMap(([chain, byName]) =>
+      Object.entries(byName).map(([name, hash]) => ({
+        key: instanceKey(chain, name),
+        hash,
+      })),
+    ),
+    ...Object.entries(executed.creationCodeHashes).flatMap(
+      ([chain, byCreation]) =>
+        Object.entries(byCreation).map(([creation, hash]) => ({
+          key: creationKey(chain, creation),
+          hash,
+        })),
+    ),
+  ]
+  const malformed = published.filter(
+    ({ hash }) => typeof hash !== 'string' || !BYTES32.test(hash),
+  )
+
+  if (malformed.length > 0) {
+    throw new Error(
+      `${WIRING}: runtimeCodeHash is not a bytes32 for ${malformed.map(({ key }) => key).join(', ')}`,
+    )
+  }
+
+  const expected = slots.map(slotKey).sort()
+  const actual = published.map(({ key }) => key).sort()
+
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(
+      `${WIRING} has runtime code hashes for ${actual.join(', ')}, but the release fixes ${expected.join(', ')}`,
+    )
+  }
+}
+
+/**
+ * The runtime code hash of everything `fixedCode` lists, from one
+ * `RUNTIME_CODE_SCRIPT` run: each instance's init code is the one its
+ * address commits to, run on that chain's ID; what a Portal creates runs
+ * from the Portal's address.
+ */
+function executeFixedCode(
+  rootDir: string,
+  slots: CodeSlot[],
+  config: ReleaseConfig,
+  addresses: AddressesFile,
+  artifacts: Record<string, Artifact>,
+): Pick<Executed, 'runtimeCodeHashes' | 'creationCodeHashes'> {
+  const runs = slots.map((slot) =>
+    'instance' in slot.of
+      ? instanceRun(config, addresses, artifacts, slot.chain, slot.of.instance)
+      : {
+          ...slot,
+          deployer: recordOn(addresses, slot.of.portal, slot.chain).address,
+          initCode:
+            artifacts[PORTAL_CREATES[slot.of.creation].contract].bytecode
+              .object,
+          dependencies: [],
+        },
+  )
+  const hashes = runtimeCodeScript(rootDir, runs)
+  const executed: Pick<Executed, 'runtimeCodeHashes' | 'creationCodeHashes'> = {
+    runtimeCodeHashes: {},
+    creationCodeHashes: {},
+  }
+
+  runs.forEach(({ chain, of }, index) => {
+    if ('instance' in of) {
+      executed.runtimeCodeHashes[chain] = {
+        ...executed.runtimeCodeHashes[chain],
+        [of.instance]: hashes[index],
+      }
+
+      return
+    }
+
+    executed.creationCodeHashes[chain] = {
+      ...executed.creationCodeHashes[chain],
+      [of.creation]: hashes[index],
+    }
+  })
+
+  return executed
+}
+
+/**
+ * Runs `RUNTIME_CODE_SCRIPT` once over every run. The input goes through a
+ * file under the forge output directory, which foundry.toml lets scripts
+ * read: every init code together is too large for one environment string
+ * on Linux.
+ */
+function runtimeCodeScript(rootDir: string, runs: CodeRun[]): Hex[] {
+  if (runs.length === 0) return []
+
+  const dir = fs.mkdtempSync(path.join(rootDir, 'out', 'release-runtime-code-'))
+  const input = path.join(dir, 'input.bin')
+
+  try {
+    fs.writeFileSync(input, Buffer.from(encodeRuns(runs).slice(2), 'hex'))
+    const output = run(
+      'forge',
+      [
+        'script',
+        RUNTIME_CODE_SCRIPT,
+        '--root',
+        rootDir,
+        '--skip',
+        'test',
+        '--json',
+      ],
+      { cwd: rootDir, env: { ...process.env, RUNTIME_CODE_INPUT: input } },
+    )
+    const hashes = (scriptReturns(output).match(/0x[0-9a-f]{64}/g) ??
+      []) as Hex[]
+
+    if (hashes.length !== runs.length) {
+      throw new Error(
+        `${path.basename(RUNTIME_CODE_SCRIPT)} returned ${hashes.length} hashes for ${runs.length} init codes`,
+      )
+    }
+
+    return hashes
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** `abi.encode(Run[])` for `RUNTIME_CODE_SCRIPT` */
+function encodeRuns(runs: CodeRun[]): Hex {
+  return encodeAbiParameters(
+    [
+      {
+        type: 'tuple[]',
+        components: [
+          { type: 'uint256', name: 'chainId' },
+          { type: 'address', name: 'deployer' },
+          { type: 'bytes', name: 'initCode' },
+          { type: 'address[]', name: 'dependencies' },
+        ],
+      },
+    ],
+    [
+      runs.map(({ chain, deployer, initCode, dependencies }) => ({
+        chainId: BigInt(chain),
+        deployer: deployer ?? zeroAddress,
+        initCode,
+        dependencies,
+      })),
+    ],
+  )
+}
+
+/** The init code of one instance on one chain, checked against the address that commits to it */
+function instanceRun(
   config: ReleaseConfig,
   addresses: AddressesFile,
   artifacts: Record<string, Artifact>,
   chain: string,
   name: string,
-) {
+): CodeRun {
   const instance = config.production[name]
   const record = recordOn(addresses, name, chain)
-  const isFixed =
-    !instance.tvm &&
-    record.kind === 'create2' &&
-    (instance.deployArgs ?? []).length === 0
-
-  if (!isFixed) return []
-
   const args = argsOn(instance, chain)
   const { abi, bytecode } = artifacts[instance.contract]
   const initCode = concat([
@@ -530,16 +704,14 @@ function runtimeCodeRun(
     )
   }
 
-  return [
-    {
-      chain,
-      name,
-      initCode,
-      dependencies: references(args).map(
-        (dependency) => recordOn(addresses, dependency, chain).address,
-      ),
-    },
-  ]
+  return {
+    chain,
+    of: { instance: name },
+    initCode,
+    dependencies: references(args).map(
+      (dependency) => recordOn(addresses, dependency, chain).address,
+    ),
+  }
 }
 
 /** The `returns` of a `forge script --json` run, as forge prints them */
@@ -560,20 +732,53 @@ function executedOf(published: {
   vaultProxyCreationCode?: Hex
   chains: Record<
     string,
-    { contracts: Record<string, { runtimeCodeHash?: Hex }> }
+    {
+      contracts: Record<
+        string,
+        {
+          runtimeCodeHash?: Hex
+          creates?: Record<string, { runtimeCodeHash?: Hex }>
+        }
+      >
+    }
   >
 }): Executed {
+  const contractsOf = Object.entries(published.chains).map(
+    ([chain, { contracts }]) => [chain, Object.entries(contracts)] as const,
+  )
+
   return {
     vaultProxyCreationCode: published.vaultProxyCreationCode,
     runtimeCodeHashes: Object.fromEntries(
-      Object.entries(published.chains).map(([chain, { contracts }]) => [
+      contractsOf.map(([chain, contracts]) => [
         chain,
         Object.fromEntries(
-          Object.entries(contracts).flatMap(([name, { runtimeCodeHash }]) =>
-            runtimeCodeHash ? [[name, runtimeCodeHash]] : [],
+          contracts.flatMap(([name, { runtimeCodeHash }]) =>
+            runtimeCodeHash === undefined ? [] : [[name, runtimeCodeHash]],
           ),
         ),
       ]),
+    ),
+    creationCodeHashes: Object.fromEntries(
+      contractsOf.flatMap(([chain, contracts]) =>
+        contracts.flatMap(([, { creates }]) =>
+          creates
+            ? [
+                [
+                  chain,
+                  Object.fromEntries(
+                    Object.entries(creates).flatMap(
+                      ([creation, { runtimeCodeHash }]) =>
+                        runtimeCodeHash === undefined
+                          ? []
+                          : [[creation, runtimeCodeHash]],
+                    ),
+                  ),
+                ],
+              ]
+            : [],
+        ),
+      ),
     ),
   }
 }
@@ -590,7 +795,7 @@ function factories(config: ReleaseConfig): Manifest['factories'] {
 function run(
   command: string,
   args: string[],
-  options: { cwd: string; input?: string; env?: NodeJS.ProcessEnv },
+  options: { cwd: string; input?: string; env?: typeof process.env },
 ): string {
   return execFileSync(command, args, {
     ...options,
@@ -889,18 +1094,12 @@ export function verifyDist(outDir: string, prefix?: string): void {
     Object.entries(contracts).map(([contract, { abi }]) => [contract, abi]),
   )
   const published = read(WIRING)
+  const executed = executedOf(JSON.parse(published))
+  assertExecuted(fixedCode(config, topology, addresses), executed)
+
   if (
     published !==
-    json(
-      wiring(
-        config,
-        topology,
-        addresses,
-        abis,
-        executedOf(JSON.parse(published)),
-        svm?.programIds,
-      ),
-    )
+    json(wiring(config, topology, addresses, abis, executed, svm?.programIds))
   ) {
     throw new Error(`${WIRING} does not follow from the other release assets`)
   }
@@ -1011,17 +1210,29 @@ export function buildRelease(options: BuildOptions): string {
   })
   fs.writeFileSync(inRoot('release', 'addresses.json'), json(addresses))
   const service = serviceAddresses(topology, addresses)
+  const hasPortal = released.includes(PORTAL)
+  const portalCreated = hasPortal
+    ? PORTAL_CREATIONS.map((creation) => PORTAL_CREATES[creation].contract)
+    : []
   const executed: Executed = {
-    ...(released.includes(PORTAL) && {
+    ...(hasPortal && {
       vaultProxyCreationCode: readArtifact(rootDir, VAULT_PROXY).bytecode
         .object,
     }),
-    runtimeCodeHashes: runtimeCodeHashes(
+    ...executeFixedCode(
       rootDir,
+      fixedCode(config, topology, addresses),
       config,
-      topology,
       addresses,
-      artifacts,
+      {
+        ...artifacts,
+        ...Object.fromEntries(
+          portalCreated.map((contract) => [
+            contract,
+            readArtifact(rootDir, contract),
+          ]),
+        ),
+      },
     ),
   }
 

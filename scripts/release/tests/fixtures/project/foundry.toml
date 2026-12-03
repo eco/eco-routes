@@ -9,3 +9,5 @@ via_ir = true
 evm_version = "paris"
 cbor_metadata = false
 bytecode_hash = "none"
+# As in the repository: the release build passes RuntimeCode.s.sol its input through out/
+fs_permissions = [{ access = "read", path = "./out" }]

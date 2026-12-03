@@ -9,6 +9,7 @@ import {
   keccak256,
   pad,
   slice,
+  type Hex,
 } from 'viem'
 import { buildRelease, verifyDist } from '../build'
 import { entriesOf, type ReleaseConfig, type SaltsConfig } from '../config'
@@ -168,6 +169,25 @@ describe('buildRelease', () => {
       from: Portal.address,
       nonce: 1n,
     })
+    /** The runtime code `name` leaves when `creator` creates it: its immutables hold the creator */
+    const createdBy = (name: string, creator: Hex): Hex => {
+      const { deployedBytecode } = JSON.parse(
+        fs.readFileSync(
+          path.join(firstRoot, 'out', `${name}.sol`, `${name}.json`),
+          'utf8',
+        ),
+      )
+      const code = Buffer.from(deployedBytecode.object.slice(2), 'hex')
+      const references = Object.values(
+        deployedBytecode.immutableReferences,
+      ) as { start: number; length: number }[][]
+
+      for (const { start } of references.flat()) {
+        Buffer.from(pad(creator).slice(2), 'hex').copy(code, start)
+      }
+
+      return keccak256(code)
+    }
 
     expect(wiring.version).toBe('1.0.0')
     expect(wiring.chains['10']).toEqual({
@@ -183,8 +203,14 @@ describe('buildRelease', () => {
             nativeErc20: '0x0000000000000000000000000000000000000000',
           },
           creates: {
-            vaultImplementation,
-            executor: getContractAddress({ from: Portal.address, nonce: 2n }),
+            vaultImplementation: {
+              address: vaultImplementation,
+              runtimeCodeHash: createdBy('Vault', Portal.address),
+            },
+            executor: {
+              address: getContractAddress({ from: Portal.address, nonce: 2n }),
+              runtimeCodeHash: createdBy('Executor', Portal.address),
+            },
           },
           vaults: {
             deployer: Portal.address,
@@ -533,8 +559,19 @@ describe('buildRelease', () => {
       return root
     }
 
-    const programIds = (address: string): Buffer =>
-      Buffer.from(JSON.stringify({ hyper_prover: { address } }))
+    /** The four Eco programs every SVM release has, each a valid key, and the HyperProver at `address` */
+    const core = {
+      portal: { address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
+      intent_chainer: {
+        address: 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
+      },
+      local_prover: { address: 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr' },
+      aggregator_prover: {
+        address: 'ComputeBudget111111111111111111111111111111',
+      },
+    }
+    const programIds = (address: string, programs: object = core): Buffer =>
+      Buffer.from(JSON.stringify({ ...programs, hyper_prover: { address } }))
     const original = programIds('Eco8nUaVtNw3pXDVn8dtyjE5fhe47D4RQ6pykQ3Q5n6o')
     const sender =
       '0x4f65633ed6e413e5c931d342e0f43bb55d060b3d415f0127712c574ded9d07b4'
@@ -545,6 +582,20 @@ describe('buildRelease', () => {
     expect(() =>
       build(prepare('3.4.0'), '1.0.0', undefined, programIds('bad-key')),
     ).toThrow('hyper_prover.address')
+    const withoutPortal = Object.fromEntries(
+      Object.entries(core).filter(([program]) => program !== 'portal'),
+    )
+    expect(() =>
+      build(
+        prepare('3.4.0'),
+        '1.0.0',
+        undefined,
+        programIds(
+          'Eco8nUaVtNw3pXDVn8dtyjE5fhe47D4RQ6pykQ3Q5n6o',
+          withoutPortal,
+        ),
+      ),
+    ).toThrow('svm-program-ids.json lacks portal')
 
     const root = prepare('3.4.0')
     const before = build(root, '1.0.0', undefined, original).addresses
@@ -669,6 +720,24 @@ describe('buildRelease', () => {
         }),
       ),
     ).toThrow('addresses.json does not follow from the other release assets')
+    expect(
+      tampered((dir) =>
+        rewrite<any>(dir, 'wiring.json', (wiring) => {
+          delete wiring.chains['10'].contracts.AggregatorProver.runtimeCodeHash
+        }),
+      ),
+    ).toThrow(
+      /wiring\.json has runtime code hashes for .* but the release fixes/,
+    )
+    expect(
+      tampered((dir) =>
+        rewrite<any>(dir, 'wiring.json', (wiring) => {
+          wiring.chains[
+            '10'
+          ].contracts.Portal.creates.executor.runtimeCodeHash = 'not-a-hash'
+        }),
+      ),
+    ).toThrow('runtimeCodeHash is not a bytes32 for 10 Portal creates executor')
     expect(
       tampered((dir) =>
         rewrite(dir, 'HyperProver.artifact.json', (artifact) => {
