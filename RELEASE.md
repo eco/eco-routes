@@ -144,8 +144,8 @@ A number is never lowered.
 
 ### `release/topology.json`
 
-Lists the released instance names for each chain ID. If an aggregator is
-listed, the chain must also list the provers in its effective member list.
+Each chain ID maps to a display `name` and a list of released `instances`.
+If an aggregator is listed, the chain must also list its member provers.
 Adding or removing a target needs a new release, but does not itself move
 an address. RPC, confirmation and fee settings are still deployment inputs.
 

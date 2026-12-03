@@ -118,6 +118,9 @@ describe('buildRelease', () => {
     ])
     expect(first.summary).toContain('| Portal | 1.0.0 |')
     expect(first.summary).toContain('| new |')
+    expect(first.summary).toContain(
+      '| 1 | Ethereum | Portal, HyperProver, AggregatorProver |',
+    )
   })
 
   it('publishes the released address of each instance only on its configured chains', () => {
@@ -206,13 +209,19 @@ describe('buildRelease', () => {
         production.PortalTron = { salt: 0 }
         production.AggregatorProverTron = { salt: 0 }
       })
-      update<Record<string, string[]>>('topology', (topology) => {
-        topology[tron] = [
-          'PortalTron',
-          'HyperProverTron',
-          'AggregatorProverTron',
-        ]
-      })
+      update<Record<string, { name: string; instances: string[] }>>(
+        'topology',
+        (topology) => {
+          topology[tron] = {
+            name: 'Tron',
+            instances: [
+              'PortalTron',
+              'HyperProverTron',
+              'AggregatorProverTron',
+            ],
+          }
+        },
+      )
 
       return root
     }
@@ -298,7 +307,7 @@ describe('buildRelease', () => {
     const invalid = prepareTron(0, 0)
     const file = path.join(invalid, 'release', 'topology.json')
     const topology = JSON.parse(fs.readFileSync(file, 'utf8'))
-    topology[tron].push('HyperProver')
+    topology[tron].instances.push('HyperProver')
     fs.writeFileSync(file, JSON.stringify(topology))
     expect(() => build(invalid, '1.0.0')).toThrow(
       'HyperProver targets the wrong VM',
@@ -315,14 +324,23 @@ describe('buildRelease', () => {
   })
 
   it.each([
-    [['Portal', 'Unknown'], 'unknown instance Unknown'],
-    [['Portal', 'AggregatorProver'], 'AggregatorProver requires HyperProver'],
-    [['Portal', 'Portal'], 'duplicate instance Portal'],
-  ])('refuses an invalid chain roster (%j)', (names, message) => {
+    [
+      undefined,
+      ['Portal'],
+      'expected a chain ID, name and nonempty instance list',
+    ],
+    ['Ethereum', ['Portal', 'Unknown'], 'unknown instance Unknown'],
+    [
+      'Ethereum',
+      ['Portal', 'AggregatorProver'],
+      'AggregatorProver requires HyperProver',
+    ],
+    ['Ethereum', ['Portal', 'Portal'], 'duplicate instance Portal'],
+  ])('refuses an invalid chain roster (%s, %j)', (name, instances, message) => {
     const root = checkout()
     fs.writeFileSync(
       path.join(root, 'release', 'topology.json'),
-      JSON.stringify({ '1': names }),
+      JSON.stringify({ '1': { name, instances } }),
     )
 
     expect(() => build(root, '1.0.0')).toThrow(message)
@@ -539,7 +557,7 @@ describe('buildRelease', () => {
     const root = checkout()
     const file = path.join(root, 'release', 'topology.json')
     const topology = JSON.parse(fs.readFileSync(file, 'utf8'))
-    topology['11'].push('HyperProver')
+    topology['11'].instances.push('HyperProver')
     fs.writeFileSync(file, JSON.stringify(topology))
 
     const second = build(root, '1.1.0', first.addresses)

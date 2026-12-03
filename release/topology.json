@@ -1,163 +1,217 @@
 {
-  "1": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "CCIPProver",
-    "AggregatorProver"
-  ],
-  "10": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "AggregatorProver"
-  ],
-  "56": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "LayerZeroProver",
-    "AggregatorProver"
-  ],
-  "130": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "AggregatorProver"
-  ],
-  "137": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "AggregatorProver"
-  ],
-  "143": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "AggregatorProver"
-  ],
-  "146": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "LayerZeroProver",
-    "AggregatorProver"
-  ],
-  "480": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "AggregatorProver"
-  ],
-  "999": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "AggregatorProver"
-  ],
-  "4663": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "LayerZeroProver",
-    "AggregatorProver"
-  ],
-  "5042": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "AggregatorProver"
-  ],
-  "8453": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "CCIPProver",
-    "AggregatorProver"
-  ],
-  "9745": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "AggregatorProver"
-  ],
-  "33002": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "LayerZeroProver",
-    "AggregatorProver"
-  ],
-  "42161": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "HyperProver",
-    "LayerZeroProver",
-    "PolymerProver",
-    "CCTPProver",
-    "AggregatorProver"
-  ],
-  "42220": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "LayerZeroProver",
-    "AggregatorProver"
-  ],
-  "57073": [
-    "Portal",
-    "IntentChainer",
-    "LocalProver",
-    "LayerZeroProver",
-    "AggregatorProver"
-  ],
-  "728126428": [
-    "PortalTron",
-    "HyperProverTron",
-    "LayerZeroProverTron",
-    "PolymerProverTron",
-    "AggregatorProverTron"
-  ]
+  "1": {
+    "name": "Ethereum",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "CCIPProver",
+      "AggregatorProver"
+    ]
+  },
+  "10": {
+    "name": "Optimism",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "AggregatorProver"
+    ]
+  },
+  "56": {
+    "name": "BSC",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "LayerZeroProver",
+      "AggregatorProver"
+    ]
+  },
+  "130": {
+    "name": "Unichain",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "AggregatorProver"
+    ]
+  },
+  "137": {
+    "name": "Polygon",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "AggregatorProver"
+    ]
+  },
+  "143": {
+    "name": "Monad",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "AggregatorProver"
+    ]
+  },
+  "146": {
+    "name": "Sonic",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "LayerZeroProver",
+      "AggregatorProver"
+    ]
+  },
+  "480": {
+    "name": "World Chain",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "AggregatorProver"
+    ]
+  },
+  "999": {
+    "name": "HyperEVM",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "AggregatorProver"
+    ]
+  },
+  "4663": {
+    "name": "Robinhood",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "LayerZeroProver",
+      "AggregatorProver"
+    ]
+  },
+  "5042": {
+    "name": "Arc",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "AggregatorProver"
+    ]
+  },
+  "8453": {
+    "name": "Base",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "CCIPProver",
+      "AggregatorProver"
+    ]
+  },
+  "9745": {
+    "name": "Plasma",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "AggregatorProver"
+    ]
+  },
+  "33002": {
+    "name": "Zero",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "LayerZeroProver",
+      "AggregatorProver"
+    ]
+  },
+  "42161": {
+    "name": "Arbitrum",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "LayerZeroProver",
+      "PolymerProver",
+      "CCTPProver",
+      "AggregatorProver"
+    ]
+  },
+  "42220": {
+    "name": "Celo",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "LayerZeroProver",
+      "AggregatorProver"
+    ]
+  },
+  "57073": {
+    "name": "Ink",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "LayerZeroProver",
+      "AggregatorProver"
+    ]
+  },
+  "728126428": {
+    "name": "Tron",
+    "instances": [
+      "PortalTron",
+      "HyperProverTron",
+      "LayerZeroProverTron",
+      "PolymerProverTron",
+      "AggregatorProverTron"
+    ]
+  }
 }

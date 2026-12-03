@@ -124,31 +124,38 @@ const sha256 = (content: string | Buffer): string =>
 
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n'
 
-type Topology = Record<string, string[]>
+type Topology = Record<string, { name: string; instances: string[] }>
 
 function readTopology(source: string, config: ReleaseConfig): Topology {
   const topology: unknown = JSON.parse(source)
 
   if (!topology || typeof topology !== 'object' || Array.isArray(topology)) {
-    throw new Error(`${TOPOLOGY}: expected a map of chain IDs to instances`)
+    throw new Error(`${TOPOLOGY}: expected a map of chain IDs to named chains`)
   }
 
   const chains = Object.entries(topology)
 
   if (chains.length === 0) throw new Error(`${TOPOLOGY}: no chains listed`)
 
-  for (const [chain, names] of chains) {
+  for (const [chain, entry] of chains) {
     const label = `${TOPOLOGY}: chain ${chain}`
 
-    if (!/^[1-9]\d*$/.test(chain) || !Array.isArray(names) || !names.length) {
+    const { name, instances } = entry ?? {}
+    if (
+      !/^[1-9]\d*$/.test(chain) ||
+      typeof name !== 'string' ||
+      !name.trim() ||
+      !Array.isArray(instances) ||
+      !instances.length
+    ) {
       throw new Error(
-        `${label}: expected a chain ID and a nonempty instance list`,
+        `${label}: expected a chain ID, name and nonempty instance list`,
       )
     }
 
     const members = new Set<string>()
 
-    for (const name of names) {
+    for (const name of instances) {
       if (
         typeof name !== 'string' ||
         !Object.prototype.hasOwnProperty.call(config.production, name)
@@ -172,8 +179,9 @@ function readTopology(source: string, config: ReleaseConfig): Topology {
           config.production[dependency].tvm === instance.tvm
             ? !members.has(dependency)
             : !chains.some(
-                ([, targets]) =>
-                  Array.isArray(targets) && targets.includes(dependency),
+                ([, target]) =>
+                  Array.isArray(target?.instances) &&
+                  target.instances.includes(dependency),
               ),
       )
 
@@ -189,10 +197,10 @@ function serviceAddresses(topology: Topology, addresses: AddressesFile) {
     schema: 1,
     version: addresses.version,
     chains: Object.fromEntries(
-      Object.entries(topology).map(([chain, names]) => [
+      Object.entries(topology).map(([chain, { instances }]) => [
         chain,
         Object.fromEntries(
-          names.map((name) => {
+          instances.map((name) => {
             const record = addresses.production[name]
             return [name, (record.chains[chain] ?? record).address]
           }),
@@ -691,10 +699,11 @@ export function buildRelease(options: BuildOptions): string {
     summarize(addresses, previous),
     '### Topology',
     '',
-    '| Chain ID | Instances |',
-    '|---|---|',
+    '| Chain ID | Chain | Instances |',
+    '|---|---|---|',
     ...Object.entries(topology).map(
-      ([chain, names]) => `| ${chain} | ${names.join(', ')} |`,
+      ([chain, { name, instances }]) =>
+        `| ${chain} | ${name} | ${instances.join(', ')} |`,
     ),
     '',
   ].join('\n')
