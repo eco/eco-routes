@@ -205,6 +205,13 @@ function readTopology(source: string, config: ReleaseConfig): Topology {
   return topology as Topology
 }
 
+/** An instance's record on one chain: its own entry there, else the default */
+function recordOn(addresses: AddressesFile, name: string, chain: string) {
+  const record = addresses.production[name]
+
+  return record.chains[chain] ?? record
+}
+
 function serviceAddresses(topology: Topology, addresses: AddressesFile) {
   return {
     schema: 1,
@@ -213,10 +220,10 @@ function serviceAddresses(topology: Topology, addresses: AddressesFile) {
       Object.entries(topology).map(([chain, { instances }]) => [
         chain,
         Object.fromEntries(
-          instances.map((name) => {
-            const record = addresses.production[name]
-            return [name, (record.chains[chain] ?? record).address]
-          }),
+          instances.map((name) => [
+            name,
+            recordOn(addresses, name, chain).address,
+          ]),
         ),
       ]),
     ),
@@ -236,11 +243,6 @@ function wiring(
   abis: Record<string, Abi>,
   programIds?: Buffer,
 ) {
-  const on = (name: string, chain: string) => {
-    const record = addresses.production[name]
-    return record.chains[chain] ?? record
-  }
-
   return {
     schema: 1,
     version: addresses.version,
@@ -249,39 +251,7 @@ function wiring(
         chain,
         {
           name,
-          contracts: Object.fromEntries(
-            instances.map((instanceName) => {
-              const instance = config.production[instanceName]
-              const { address, codeVersion } = on(instanceName, chain)
-              const constructor = resolveArgs(
-                constructorInputs(abis[instance.contract]),
-                argsOn(instance, chain),
-                {
-                  addresses: Object.fromEntries(
-                    Object.keys(config.production).map((other) => [
-                      other,
-                      on(other, chain).address,
-                    ]),
-                  ),
-                  self: address,
-                  chainId: Number(chain),
-                  ...(instance.tvm
-                    ? { inputs: { deployer: addresses.deployer } }
-                    : {}),
-                },
-              )
-
-              return [
-                instanceName,
-                {
-                  contract: instance.contract,
-                  codeVersion,
-                  address,
-                  constructor,
-                },
-              ]
-            }),
-          ),
+          contracts: wireChain(config, addresses, abis, chain, instances),
         },
       ]),
     ),
@@ -298,6 +268,44 @@ function wiring(
       },
     }),
   }
+}
+
+/** One chain's contracts, each with the constructor arguments it is deployed with there */
+function wireChain(
+  config: ReleaseConfig,
+  addresses: AddressesFile,
+  abis: Record<string, Abi>,
+  chain: string,
+  instances: string[],
+) {
+  const onChain = Object.fromEntries(
+    Object.keys(config.production).map((name) => [
+      name,
+      recordOn(addresses, name, chain).address,
+    ]),
+  )
+
+  return Object.fromEntries(
+    instances.map((name) => {
+      const instance = config.production[name]
+      const { address, codeVersion } = recordOn(addresses, name, chain)
+      const constructor = resolveArgs(
+        constructorInputs(abis[instance.contract]),
+        argsOn(instance, chain),
+        {
+          addresses: onChain,
+          self: address,
+          chainId: Number(chain),
+          ...(instance.tvm ? { inputs: { deployer: addresses.deployer } } : {}),
+        },
+      )
+
+      return [
+        name,
+        { contract: instance.contract, codeVersion, address, constructor },
+      ]
+    }),
+  )
 }
 
 function factories(config: ReleaseConfig): Manifest['factories'] {

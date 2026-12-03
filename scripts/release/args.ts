@@ -44,6 +44,9 @@ export interface ArgContext {
 
 type Component = AbiParameter & { components?: readonly AbiParameter[] }
 
+/** An ABI array type, `T[]` or `T[n]`, capturing `T` */
+const ARRAY_TYPE = /^(.*)\[\d*\]$/
+
 /** The constructor parameters of a contract, none when it declares none */
 export function constructorInputs(abi: Abi): readonly AbiParameter[] {
   const constructor = abi.find((item) => item.type === 'constructor')
@@ -74,7 +77,7 @@ function coerce(
   value: ArgValue,
   context: ArgContext,
 ): unknown {
-  const array = parameter.type.match(/^(.*)\[\d*\]$/)
+  const array = parameter.type.match(ARRAY_TYPE)
   if (array) {
     const everywhere =
       Array.isArray(value) ||
@@ -124,9 +127,13 @@ function coerce(
   }
   if (typeof value === 'string' && value.startsWith('$')) {
     const input = context.inputs?.[value.slice(1)]
+
     if (input !== undefined) return input
+
     if (context.keepInputs) return value
+
     if (!context.inputs) return zeroOf(parameter, value)
+
     throw new Error(`${value} was not given`)
   }
   if (/^u?int\d*$/.test(parameter.type)) {
@@ -160,12 +167,14 @@ export function encodeArgs(
 
 /** A coerced value in the shape of its parameter: structs by field name, whole numbers as decimal strings */
 function shaped(parameter: Component, value: unknown): unknown {
-  const array = parameter.type.match(/^(.*)\[\d*\]$/)
+  const array = parameter.type.match(ARRAY_TYPE)
+
   if (array) {
     return (value as unknown[]).map((item) =>
       shaped({ ...parameter, type: array[1] }, item),
     )
   }
+
   if (parameter.type === 'tuple') {
     return Object.fromEntries(
       (parameter.components ?? []).map((component, index) => [
@@ -174,6 +183,7 @@ function shaped(parameter: Component, value: unknown): unknown {
       ]),
     )
   }
+
   return typeof value === 'bigint' ? value.toString() : value
 }
 
@@ -191,7 +201,9 @@ export function resolveArgs(
     inputs.map((input) => {
       const name = input.name ?? ''
       const value = args[name]
+
       if (value === undefined) return [name, `$${name}`]
+
       return [
         name,
         shaped(input, coerce(input, value, { ...context, keepInputs: true })),
