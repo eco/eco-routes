@@ -24,6 +24,32 @@ to land; this workflow does not change the live deployment configuration.
    rebuilt assets and stamped source against the reviewed digest before
    pushing any tag. If the branch or candidate changed, review a new dry run.
 
+### Coordinate with the Solana release
+
+Publish the SVM release first, with fresh program IDs for provers whose
+immutable peers will change. Do not initialize those provers yet. Set
+`svmVersion` in `release/instances.json` to that exact version, without `v`.
+The EVM/Tron release build downloads its public `program-ids.json` without
+credentials and fixes the Solana peers for every chain.
+
+**`3.4.0` is a placeholder for address-impact previews only.** Its mainnet
+provers already have immutable peers that do not match this rollout, including
+no Tron LayerZero peer. The Release workflow fails before uploading a candidate
+until the pin points to a new SVM release with fresh program IDs for the
+affected provers. A new version that reuses incompatible IDs still fails.
+
+The workflow reads the finalized mainnet Hyperlane, LayerZero and CCTP peer
+accounts. A missing account is safe to initialize later. An initialized
+account must match the candidate's released peers exactly, regardless of
+order. Incompatible state or an RPC error blocks both dry runs and publish runs.
+
+After both releases exist, deploy both sides. EVM/Tron deploy and verify use
+the released `resolved-instances.json`, not operator-supplied Solana IDs. The
+separate SVM deploy pipeline change will take `evm_version`, verify that
+EVM/Tron release, and require its `svm.version` and `svm.programIdsSha256`
+to match the SVM release being deployed before taking peers from
+`service-addresses.json`. Verify both sides before enabling routes.
+
 PR titles must follow the conventional-commit format (enforced by
 `.github/workflows/pr-title-check.yml`): the squash-merge commits decide the
 next version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major).
@@ -74,11 +100,11 @@ Changed bytes always give a new address. Unchanged bytes keep the address
 except in three cases, which the run summary and `addresses.json` list under
 `exceptions`:
 
-|     | Case                           | Example                                           |
-| --- | ------------------------------ | ------------------------------------------------- |
-| E1  | An instance it refers to moved | The Portal changed, so every prover moves         |
-| E2  | A release argument changed     | An aggregator's members changed                   |
-| E3  | Its salt was raised            | A deployed prover needs another Solana program id |
+|     | Case                           | Example                                       |
+| --- | ------------------------------ | --------------------------------------------- |
+| E1  | An instance it refers to moved | The Portal changed, so every prover moves     |
+| E2  | A release argument changed     | An aggregator's members changed               |
+| E3  | Its salt was raised            | A deployment-only bridge endpoint must change |
 
 EVM addresses come from [CreateX](https://github.com/pcaversaccio/createx)
 (`0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed`), called by the deployer:
@@ -101,6 +127,11 @@ the EVM address being derived. The Tron CREATE2 address then commits to the
 actual EVM peer. The EVM constructor uses that resolved Tron address from
 the same release. A change to either side moves the pair.
 
+The Tron Hyperlane and LayerZero provers also trust the pinned Solana peers.
+Changing a resolved Solana peer moves the affected instance, its reciprocal
+Tron/EVM peer if present, and their aggregators. Changing only the SVM
+version while the resolved peers stay the same does not move addresses.
+
 `LocalProverTron` handles same-chain intents and Tron USDT transfers. The
 Tron aggregator uses Hyperlane and LayerZero only.
 
@@ -120,6 +151,7 @@ The release reads all three files. Changes take effect in the next release.
 | Field                              | Meaning                                                                                                                  |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `interfaces`                       | Interfaces whose ABI is published for integrators                                                                        |
+| `svmVersion`                       | Exact `eco/eco-routes-svm` release version for `@svm` peers (without `v`)                                                |
 | `production.<Instance>.contract`   | `<source path>:<contract name>`                                                                                          |
 | `production.<Instance>.tvm`        | `true` for a native Tron-mainnet instance                                                                                |
 | `production.<Instance>.args`       | Constructor arguments fixed by the release, by parameter name                                                            |
@@ -129,15 +161,16 @@ The release reads all three files. Changes take effect in the next release.
 Every constructor parameter must be in exactly one of `args` and `deployArgs`.
 In an argument:
 
-| Written                         | Means                                                                                                              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `@Name`                         | The address of another instance                                                                                    |
-| `@peer:Name`                    | The reciprocal Tron peer address, resolved by the release                                                          |
-| `$deployer`                     | On Tron, the public release deployer; not a dispatch input                                                         |
-| `@self`                         | The instance's own address                                                                                         |
-| `$name`                         | A value only a deployment knows, such as a Solana program id                                                       |
-| `{ "$withoutOwnChain": [...] }` | The list without the entry whose `chainId` is the chain deployed to. A strict domain table lists every other chain |
-| A number                        | Itself. Write a number above 2^53 as a string, such as a CCIP chain selector: JSON would round it                  |
+| Written                         | Means                                                                                                                            |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `@Name`                         | The address of another instance                                                                                                  |
+| `@peer:Name`                    | The reciprocal Tron peer address, resolved by the release                                                                        |
+| `@svm:<program>`                | A 32-byte peer derived from the pinned SVM program ID: Hyperlane dispatcher PDA, LayerZero Store PDA, or Polymer/CCTP program ID |
+| `$deployer`                     | On Tron, the public release deployer; not a dispatch input                                                                       |
+| `@self`                         | The instance's own address                                                                                                       |
+| `$name`                         | A value only a deployment knows, such as a per-chain bridge endpoint                                                             |
+| `{ "$withoutOwnChain": [...] }` | The list without the entry whose `chainId` is the chain deployed to. A strict domain table lists every other chain               |
+| A number                        | Itself. Write a number above 2^53 as a string, such as a CCIP chain selector: JSON would round it                                |
 
 ### `release/salts.json`
 
@@ -177,16 +210,18 @@ to its chain's Portal; a salt raise moves it where the release lists it.
 
 ## What gets published
 
-| Asset                                           | Content                                                                                                                            |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `release-manifest.json`                         | Version, released commit, deploy tag, toolchain, compiler settings, deployer, factory, and the hash of every other asset           |
-| `addresses.json`                                | Every instance's address, salt, version and the inputs of its address; `exceptions`                                                |
-| `service-addresses.json`                        | Version and address by chain ID and instance name, restricted to the released topology                                             |
-| `<Contract>.artifact.json`                      | ABI, creation and runtime bytecode, immutable references, storage layout                                                           |
-| `<Contract>.abi.json`                           | ABI alone. Also published for the interfaces listed in `release/instances.json`                                                    |
-| `<Contract>.standard-json-input.json`           | The compiler input an explorer needs to verify the contract. The build compiles it with solc alone and requires the released bytes |
-| `instances.json`, `salts.json`, `topology.json` | The three release inputs as published                                                                                              |
-| `SHA256SUMS`                                    | The hash of every other asset                                                                                                      |
+| Asset                                           | Content                                                                                                                                |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-manifest.json`                         | Version, released commit, deploy tag, toolchain, compiler settings, deployer, factories, SVM version and peer provenance, asset hashes |
+| `addresses.json`                                | Every instance's address, salt, version and the inputs of its address; `exceptions`                                                    |
+| `service-addresses.json`                        | Version and address by chain ID and instance name, restricted to the released topology                                                 |
+| `<Contract>.artifact.json`                      | ABI, creation and runtime bytecode, immutable references, storage layout                                                               |
+| `<Contract>.abi.json`                           | ABI alone. Also published for the interfaces listed in `release/instances.json`                                                        |
+| `<Contract>.standard-json-input.json`           | The compiler input an explorer needs to verify the contract. The build compiles it with solc alone and requires the released bytes     |
+| `instances.json`, `salts.json`, `topology.json` | The three release inputs as published                                                                                                  |
+| `svm-program-ids.json`                          | Exact bytes of `program-ids.json` downloaded from the pinned SVM release                                                               |
+| `resolved-instances.json`                       | Released constructor config with all `@svm` references replaced by 32-byte peer values                                                 |
+| `SHA256SUMS`                                    | The hash of every other asset                                                                                                          |
 
 Only the contracts named in `release/instances.json` are published.
 
@@ -196,14 +231,18 @@ Run **Actions → Reproduce release** with the release tag. It builds the
 release again from the released commit and requires every published asset, and
 the source at `deploy/v<version>`, to be byte for byte what the build
 produces.
+It reuses the archived `svm-program-ids.json`, without downloading the SVM
+asset again or checking today's peer accounts.
 
 Locally, from the released commit:
 
 ```bash
 # The first pipeline release has no previous one: leave out this line and --previous.
+# Use svm-program-ids.json downloaded from this EVM release, not today's SVM release asset.
 git show deploy/v<previous>:release/addresses.json > /tmp/previous.json
 yarn release:build --version <version> --commit "$(git rev-parse HEAD)" \
-  --deployer <deployer in the release's release-manifest.json> --previous /tmp/previous.json
+  --deployer <deployer in the release's release-manifest.json> --previous /tmp/previous.json \
+  --svm-program-ids /tmp/released/svm-program-ids.json
 ```
 
 The build stamps the working tree. `git checkout -- contracts && rm -r release/addresses.json dist` undoes it.

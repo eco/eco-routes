@@ -28,6 +28,8 @@ export interface InstanceConfig {
 
 export interface ReleaseConfig {
   schema: 1
+  /** SVM release supplying the @svm prover peers */
+  svmVersion?: string
   /** Interfaces whose ABI is released for integrators, like `contract` */
   interfaces?: string[]
   production: Record<string, InstanceConfig>

@@ -183,6 +183,9 @@ Rules:
 
 - Every constructor parameter is in exactly one of `args` and `deployArgs`.
 - In an argument, `@Name` is the address of another instance, `@self` is the instance's own address, and `$name` is a value only a deployment knows.
+- `svmVersion` pins the SVM release supplying `@svm:<program>` peers. The build downloads and hashes `program-ids.json` and publishes `resolved-instances.json`. Neither deploy nor verify accepts Solana peer overrides.
+- `3.4.0` is a preview-only placeholder. Before the first release, publish an SVM release with fresh IDs for affected provers, leave them uninitialized, then update the pin. Finalized mainnet peer accounts must be absent or match the candidate exactly. A version bump that reuses incompatible IDs fails too.
+- An SVM deploy must verify the selected EVM/Tron release's `svm.version` and `svm.programIdsSha256` before using its released EVM/Tron addresses. This reverse check belongs to the separate SVM deploy change, not the SVM release.
 - `{ "$withoutOwnChain": [...] }` is a list from which a deployment drops the entry whose `chainId` is the chain it deploys to.
 - A number above 2^53, such as a CCIP chain selector, is written as a string. The build refuses it as a JSON number, which would be rounded.
 - An argument is part of the address as written: `"200000"` and `200000` are two different arguments.

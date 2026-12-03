@@ -134,13 +134,16 @@ Operational scripts for the Eco-Routes protocol.
 - `release/` — The release build, run by `.github/workflows/release.yml`.
   `build.ts` compiles and versions the contracts, derives their EVM and Tron
   addresses, and publishes `dist/service-addresses.json` from
-  `release/topology.json`. It stamps the working tree, so run it on a clean
-  checkout:
+  `release/topology.json`. It resolves Solana peers from the pinned SVM release.
+  The local build stamps the working tree, so run it on a clean checkout:
 
   ```bash
   yarn release:build --version 2.13.0 --commit "$(git rev-parse HEAD)" \
     --deployer <address of the account that deploys>
   ```
+
+  The hosted Release workflow checks live Solana peer compatibility before
+  accepting a candidate. The `3.4.0` pin is for previews only.
 
 - `tron/` — TRON deployment and E2E scripts (in active development).
 

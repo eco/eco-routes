@@ -1,0 +1,126 @@
+import { PublicKey } from '@solana/web3.js'
+import type { Address } from 'viem'
+import { checkSvmReadiness } from '../svm-ready'
+import type { ReleaseConfig } from '../config'
+
+const EVM = '0x1111111111111111111111111111111111111111'
+const TRON = '0x2222222222222222222222222222222222222222'
+const chains = {
+  '1': { HyperProver: EVM, LayerZeroProver: EVM, CCTPProver: EVM },
+  '728126428': { HyperProverTron: TRON, LayerZeroProverTron: TRON },
+} satisfies Record<string, Record<string, Address>>
+const config: ReleaseConfig = {
+  schema: 1,
+  svmVersion: '3.4.0',
+  production: {
+    LayerZeroProver: {
+      contract: 'LayerZeroProver.sol:LayerZeroProver',
+      args: {
+        domainConfig: {
+          $withoutOwnChain: [
+            { domain: 30101, chainId: 1 },
+            { domain: 30420, chainId: 728126428 },
+          ],
+        },
+      },
+    },
+    CCTPProver: {
+      contract: 'CCTPProver.sol:CCTPProver',
+      args: { domainConfig: [{ domain: 0, chainId: 1 }] },
+    },
+  },
+}
+const programs = {
+  hyper_prover: { address: 'Eco8nUaVtNw3pXDVn8dtyjE5fhe47D4RQ6pykQ3Q5n6o' },
+  layerzero_prover: { address: 'EcoqBdx7pogm3XSw7MesckyvEHEhDBYtMDXSmyfH5drh' },
+  cctp_prover: { address: 'Eco15kAffgJXRztRGzc8SLrLasEAkfrsc4jc31VgANSk' },
+}
+const peerBytes = (address: Address): string =>
+  address.slice(2).padStart(64, '0')
+const account = (address: string, hex: string) => ({
+  owner: new PublicKey(address),
+  executable: false,
+  lamports: 1,
+  data: Buffer.from(hex, 'hex'),
+})
+
+const hyper = account(
+  programs.hyper_prover.address,
+  `9b0caae01efacc8202000000${peerBytes(TRON)}${peerBytes(EVM)}`,
+)
+const layerzero = account(
+  programs.layerzero_prover.address,
+  `8230f7f4b6bf1e1a0200000095750000${peerBytes(EVM)}0100000000000000d4760000${peerBytes(TRON)}dc53662b00000000${'00'.repeat(32)}`,
+)
+const cctp = account(
+  programs.cctp_prover.address,
+  `9b0caae01efacc8201000000000000000100000000000000${peerBytes(EVM)}`,
+)
+
+it('allows fresh programs and exact immutable peers, even in a different order', async () => {
+  const statuses = await checkSvmReadiness(
+    config,
+    chains,
+    programs,
+    async (keys) => {
+      expect(keys.slice(0, 2).map((key) => key.toBase58())).toEqual([
+        'EyS8NG68zjCWpvWqWu5zWGuytv2uvq232MdDhgJQ94hr',
+        '9Tv4vZRgRVkbUoExXqofmzV4DQTZxBK732zZi8PixEPF',
+      ])
+      return [hyper, layerzero, null]
+    },
+  )
+  expect(statuses).toEqual([
+    'hyper_prover: initialized with matching peers',
+    'layerzero_prover: initialized with matching peers',
+    'cctp_prover: not initialized',
+  ])
+  await expect(
+    checkSvmReadiness(config, chains, programs, async () => [
+      hyper,
+      layerzero,
+      cctp,
+    ]),
+  ).resolves.toContain('cctp_prover: initialized with matching peers')
+})
+
+it('rejects a v3.4.0-style initialized whitelist missing Tron', async () => {
+  const stale = account(
+    programs.hyper_prover.address,
+    `9b0caae01efacc8201000000${peerBytes(EVM)}`,
+  )
+  await expect(
+    checkSvmReadiness(config, chains, programs, async () => [
+      stale,
+      null,
+      null,
+    ]),
+  ).rejects.toThrow('hyper_prover is initialized with different peers')
+})
+
+it('rejects a LayerZero mapping with the right address and wrong domain', async () => {
+  const wrongDomain = Buffer.from(layerzero.data)
+  wrongDomain.writeUInt32LE(30421, 56)
+  await expect(
+    checkSvmReadiness(config, chains, programs, async () => [
+      null,
+      { ...layerzero, data: wrongDomain },
+      null,
+    ]),
+  ).rejects.toThrow('layerzero_prover is initialized with different peers')
+})
+
+it('fails closed on truncated account data or an unavailable RPC', async () => {
+  await expect(
+    checkSvmReadiness(config, chains, programs, async () => [
+      { ...hyper, data: hyper.data.subarray(0, 44) },
+      null,
+      null,
+    ]),
+  ).rejects.toThrow('invalid hyper_prover config')
+  await expect(
+    checkSvmReadiness(config, chains, programs, async () => {
+      throw new Error('RPC unavailable')
+    }),
+  ).rejects.toThrow('RPC unavailable')
+})

@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "svmVersion": "3.4.0",
   "interfaces": [
     "contracts/interfaces/IPortal.sol:IPortal",
     "contracts/interfaces/IProver.sol:IProver",
@@ -24,7 +25,7 @@
       "contract": "contracts/prover/HyperProver.sol:HyperProver",
       "args": {
         "portal": "@Portal",
-        "provers": ["@self", "$solana_hyper_prover", "@peer:HyperProverTron"],
+        "provers": ["@self", "@svm:hyper_prover", "@peer:HyperProverTron"],
         "domainConfig": [
           { "domain": 1, "chainId": 1 },
           { "domain": 10, "chainId": 10 },
@@ -50,7 +51,7 @@
         "portal": "@Portal",
         "provers": [
           "@self",
-          "$solana_layerzero_prover",
+          "@svm:layerzero_prover",
           "@peer:LayerZeroProverTron"
         ],
         "minGasLimit": 200000,
@@ -89,7 +90,7 @@
         "_solanaChainId": 1399811149,
         "_proverAddresses": [
           "@self",
-          "$solana_polymer_prover",
+          "@svm:polymer_prover",
           "@peer:PolymerProverTron"
         ]
       },
@@ -111,7 +112,7 @@
       "args": {
         "portal": "@PortalTron",
         "mailbox": "0x6d5bee57a58e282150c236ed8985550492a69788",
-        "provers": ["@HyperProver"],
+        "provers": ["@HyperProver", "@svm:hyper_prover"],
         "domainConfig": [
           { "domain": 1, "chainId": 1 },
           { "domain": 10, "chainId": 10 },
@@ -124,7 +125,8 @@
           { "domain": 5042, "chainId": 5042 },
           { "domain": 8453, "chainId": 8453 },
           { "domain": 9745, "chainId": 9745 },
-          { "domain": 42161, "chainId": 42161 }
+          { "domain": 42161, "chainId": 42161 },
+          { "domain": 1399811149, "chainId": 1399811149 }
         ]
       }
     },
@@ -135,7 +137,7 @@
         "portal": "@PortalTron",
         "endpoint": "0x0af59750d5db5460e5d89e268c474d5f7407c061",
         "delegate": "$deployer",
-        "provers": ["@LayerZeroProver"],
+        "provers": ["@LayerZeroProver", "@svm:layerzero_prover"],
         "minGasLimit": 200000,
         "domainConfig": [
           { "domain": 30101, "chainId": 1 },
@@ -154,7 +156,8 @@
           { "domain": 33002, "chainId": 33002 },
           { "domain": 30110, "chainId": 42161 },
           { "domain": 30125, "chainId": 42220 },
-          { "domain": 30339, "chainId": 57073 }
+          { "domain": 30339, "chainId": 57073 },
+          { "domain": 30168, "chainId": 1399811149 }
         ]
       }
     },
@@ -179,7 +182,7 @@
       "contract": "contracts/prover/CCTPProver.sol:CCTPProver",
       "args": {
         "portal": "@Portal",
-        "provers": ["@self", "$solana_cctp_prover"],
+        "provers": ["@self", "@svm:cctp_prover"],
         "domainConfig": {
           "$withoutOwnChain": [
             { "domain": 0, "chainId": 1 },

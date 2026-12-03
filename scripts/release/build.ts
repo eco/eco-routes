@@ -5,6 +5,7 @@
  * Usage:
  *   yarn release:build --version <x.y.z> --commit <sha> --deployer <address> \
  *     [--previous <addresses.json of the previous release>] [--summary <file>]
+ *     [--svm-program-ids <archived svm-program-ids.json for reproduction>]
  *
  * It changes the working tree: the contracts get their versions and
  * release/addresses.json is written. That tree is what `deploy/v<version>`
@@ -39,6 +40,13 @@ import {
   type ContractBuild,
 } from './derive'
 import { validateConfig } from './rules'
+import {
+  downloadProgramIds,
+  RESOLVED_INSTANCES,
+  resolveSvm,
+  SVM_PROGRAM_IDS,
+  type SvmProvenance,
+} from './svm'
 import {
   PLACEHOLDER_VERSION,
   readVersion,
@@ -94,6 +102,7 @@ interface Manifest {
   derivation: { domain: string; vanityPrefix: string }
   factories: { createx: typeof CREATEX; tronCreate2?: typeof TRON_CREATE2 }
   deployer: string
+  svm?: SvmProvenance
   contracts: Record<
     string,
     {
@@ -114,6 +123,7 @@ export interface BuildOptions {
   /** The account that will deploy every instance */
   deployer: Address
   previous?: AddressesFile
+  svmProgramIds?: Buffer
   /** Defaults to dist/ under rootDir */
   outDir?: string
   prefix?: string
@@ -425,7 +435,17 @@ export function verifyDist(outDir: string, prefix?: string): void {
   listed(manifest.assets, [CHECKSUMS, MANIFEST])
 
   const addresses: AddressesFile = JSON.parse(read('addresses.json'))
-  const config: ReleaseConfig = JSON.parse(read('instances.json'))
+  const { config, svm } = resolveSvm(JSON.parse(read('instances.json')), () =>
+    fs.readFileSync(path.join(outDir, SVM_PROGRAM_IDS)),
+  )
+  if (JSON.stringify(manifest.svm) !== JSON.stringify(svm?.provenance)) {
+    throw new Error(`${MANIFEST} does not match the pinned Solana program IDs`)
+  }
+  if (svm && read(RESOLVED_INSTANCES) !== json(config)) {
+    throw new Error(
+      `${RESOLVED_INSTANCES} does not match the Solana peer inputs`,
+    )
+  }
   if (
     JSON.stringify(manifest.factories) !== JSON.stringify(factories(config))
   ) {
@@ -517,7 +537,10 @@ export function buildRelease(options: BuildOptions): string {
   const instancesFile = fs.readFileSync(inRoot('release', 'instances.json'))
   const saltsFile = fs.readFileSync(inRoot('release', 'salts.json'))
   const topologyFile = fs.readFileSync(inRoot('release', TOPOLOGY))
-  const config: ReleaseConfig = JSON.parse(instancesFile.toString())
+  const { config, svm } = resolveSvm(
+    JSON.parse(instancesFile.toString()),
+    (svmVersion) => options.svmProgramIds ?? downloadProgramIds(svmVersion),
+  )
   const salts: SaltsConfig = JSON.parse(saltsFile.toString())
 
   if (!SEMVER_REGEX.test(version)) {
@@ -599,6 +622,10 @@ export function buildRelease(options: BuildOptions): string {
     'salts.json': saltsFile,
     [TOPOLOGY]: topologyFile,
     [SERVICE_ADDRESSES]: json(serviceAddresses(topology, addresses)),
+    ...(svm && {
+      [SVM_PROGRAM_IDS]: svm.programIds,
+      [RESOLVED_INSTANCES]: json(config),
+    }),
   }
   for (const contract of released) {
     const name = contractName(contract)
@@ -665,6 +692,7 @@ export function buildRelease(options: BuildOptions): string {
     },
     factories: factories(config),
     deployer: addresses.deployer,
+    ...(svm && { svm: svm.provenance }),
     contracts: Object.fromEntries(
       released.map((contract) => [
         contractName(contract),
@@ -697,6 +725,12 @@ export function buildRelease(options: BuildOptions): string {
 
   return [
     summarize(addresses, previous),
+    ...(svm
+      ? [
+          `Solana peers: [${svm.provenance.repository} v${svm.provenance.version}](https://github.com/${svm.provenance.repository}/releases/tag/v${svm.provenance.version})`,
+          '',
+        ]
+      : []),
     '### Topology',
     '',
     '| Chain ID | Chain | Instances |',
@@ -718,11 +752,12 @@ export function main(argv: string[]): void {
       deployer: { type: 'string' },
       previous: { type: 'string' },
       summary: { type: 'string' },
+      'svm-program-ids': { type: 'string' },
     },
   })
   if (!values.version || !values.commit || !values.deployer) {
     throw new Error(
-      'Usage: yarn release:build --version <x.y.z> --commit <sha> --deployer <address> [--previous <addresses.json>] [--summary <file>]',
+      'Usage: yarn release:build --version <x.y.z> --commit <sha> --deployer <address> [--previous <addresses.json>] [--summary <file>] [--svm-program-ids <archived svm-program-ids.json>]',
     )
   }
   const summary = buildRelease({
@@ -732,6 +767,9 @@ export function main(argv: string[]): void {
     deployer: values.deployer as Address,
     previous: values.previous
       ? JSON.parse(fs.readFileSync(values.previous, 'utf8'))
+      : undefined,
+    svmProgramIds: values['svm-program-ids']
+      ? fs.readFileSync(values['svm-program-ids'])
       : undefined,
   })
   if (values.summary) fs.appendFileSync(values.summary, summary)

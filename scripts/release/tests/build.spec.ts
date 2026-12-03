@@ -38,6 +38,7 @@ function build(
   root: string,
   version: string,
   previous?: AddressesFile,
+  svmProgramIds?: Buffer,
 ): { summary: string; addresses: AddressesFile } {
   // One hex character keeps the search for an address short
   const summary = buildRelease({
@@ -46,6 +47,7 @@ function build(
     commit: COMMIT,
     deployer: DEPLOYER,
     previous,
+    svmProgramIds,
     prefix: 'e',
   })
   return {
@@ -386,6 +388,101 @@ describe('buildRelease', () => {
     build(again, '1.0.0')
 
     expect(dist(again)).toEqual(dist(firstRoot))
+  })
+
+  it('pins a Solana sender in both bridge instances and rotates only its dependents', () => {
+    const tron = '728126428'
+    const prepare = (svmVersion?: string): string => {
+      const root = checkout()
+      const update = (name: string, change: (data: any) => void): void => {
+        const file = path.join(root, 'release', `${name}.json`)
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+        change(data)
+        fs.writeFileSync(file, JSON.stringify(data))
+      }
+
+      update('instances', (config) => {
+        config.svmVersion = svmVersion
+        const { Portal, HyperProver } = config.production
+        HyperProver.args.provers = [
+          '@self',
+          '@svm:hyper_prover',
+          '@peer:HyperProverTron',
+        ]
+        config.production.PortalTron = { ...Portal, tvm: true }
+        config.production.HyperProverTron = {
+          contract: HyperProver.contract,
+          tvm: true,
+          args: {
+            ...HyperProver.args,
+            portal: '@PortalTron',
+            mailbox: '$deployer',
+            provers: ['@HyperProver', '@svm:hyper_prover'],
+          },
+        }
+      })
+      update('salts', ({ production }) => {
+        production.PortalTron = { salt: 0 }
+        production.HyperProverTron = { salt: 0 }
+      })
+      update('topology', (topology) => {
+        topology[tron] = {
+          name: 'Tron',
+          instances: ['PortalTron', 'HyperProverTron'],
+        }
+      })
+
+      return root
+    }
+
+    const programIds = (address: string): Buffer =>
+      Buffer.from(JSON.stringify({ hyper_prover: { address } }))
+    const original = programIds('Eco8nUaVtNw3pXDVn8dtyjE5fhe47D4RQ6pykQ3Q5n6o')
+    const sender =
+      '0x4f65633ed6e413e5c931d342e0f43bb55d060b3d415f0127712c574ded9d07b4'
+
+    expect(() => build(prepare(), '1.0.0', undefined, original)).toThrow(
+      'release/instances.json needs svmVersion',
+    )
+    expect(() =>
+      build(prepare('3.4.0'), '1.0.0', undefined, programIds('bad-key')),
+    ).toThrow('hyper_prover.address')
+
+    const root = prepare('3.4.0')
+    const before = build(root, '1.0.0', undefined, original).addresses
+    const fromDist = dist(root)
+    const { production } = JSON.parse(fromDist['resolved-instances.json'])
+    expect(production.HyperProver.args.provers[1]).toBe(sender)
+    expect(production.HyperProverTron.args.provers[1]).toBe(sender)
+    expect(JSON.parse(fromDist['release-manifest.json']).svm).toMatchObject({
+      version: '3.4.0',
+      programIdsSha256: createHash('sha256').update(original).digest('hex'),
+    })
+    const rebuilt = prepare('3.4.0')
+    build(
+      rebuilt,
+      '1.0.0',
+      undefined,
+      Buffer.from(fromDist['svm-program-ids.json']),
+    )
+    expect(dist(rebuilt)).toEqual(fromDist)
+
+    const samePeers = build(
+      prepare('3.5.0'),
+      '1.0.1',
+      before,
+      original,
+    ).addresses
+    expect(addressesOf(samePeers)).toEqual(addressesOf(before))
+
+    const fresh = programIds('EcoqBdx7pogm3XSw7MesckyvEHEhDBYtMDXSmyfH5drh')
+    const after = build(prepare('3.5.0'), '1.0.1', before, fresh).addresses
+    expect(
+      Object.keys(after.production).filter(
+        (name) =>
+          after.production[name].address !== before.production[name].address,
+      ),
+    ).toEqual(['HyperProver', 'AggregatorProver', 'HyperProverTron'])
   })
 
   it('notices a release asset that was changed, added or removed', () => {

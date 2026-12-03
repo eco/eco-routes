@@ -170,6 +170,11 @@ jobs:
           git diff --cached --binary HEAD -- contracts release/addresses.json > "$RUNNER_TEMP/candidate/stamped.patch"
           mv dist "$RUNNER_TEMP/candidate/"
 
+      - name: Check Solana peer compatibility
+        if: steps.plan.outputs.version != ''
+        run: |
+          yarn tsx scripts/release/svm-ready.ts "$RUNNER_TEMP/candidate/dist" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Summarize the release candidate
         if: steps.plan.outputs.version != ''
         working-directory: ${{ runner.temp }}/candidate
