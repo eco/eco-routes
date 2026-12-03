@@ -191,7 +191,7 @@ Rules:
 - `release/salts.json` lists every instance in `release/instances.json` with its number, including those at 0. It lists no other instance.
 - Raising a number gives that instance a new address on every chain in the next release.
 - `release/topology.json` fixes membership by chain. The release publishes `service-addresses.json` for services and deployment. Use it as intended topology, not as evidence of live code.
-- A prover salt raise moves its address and the addresses of aggregators that use it, not other instances or aggregators on chains that omit it.
+- Raising a prover's salt moves the prover, its reciprocal peer if it has one, and any aggregators that use either address. Unrelated instances do not move.
 - Tron uses the pinned TVM CREATE2 factory and release-fixed constructor arguments. `@peer:Name` records a reciprocal TVM peer; a salt raise on either side moves the pair. Do not send Tron through EVM CreateX or pass a different native constructor argument.
 - A number is never lowered. The build fails on a lower number.
 
