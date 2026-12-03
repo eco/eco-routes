@@ -44,9 +44,7 @@ describe('release workflow', () => {
     )
     expect(publish).toMatch(/\n    if: .*?!inputs\.dry_run/)
     expect(publish).toContain('\n    environment: release\n')
-    expect(publish).not.toMatch(
-      /yarn|npm|node |uses: foundry-rs|run: .*scripts\//,
-    )
+    expect(publish).not.toMatch(/\b(?:yarn|npm|npx)\b|uses: foundry-rs/)
   })
 
   it('uses only the public deployer address during release', () => {
@@ -344,6 +342,7 @@ esac
     'partial',
     'stale-draft',
     'published',
+    'published-state-changed',
     'conflict',
     'untagged',
     'new-owner',
@@ -507,12 +506,20 @@ esac
                 ? '2.13.0'
                 : '2.12.9',
           TEST_STATE: state,
+          READ_ONLY: [
+            'published',
+            'published-maintenance',
+            'published-state-changed',
+          ].includes(state)
+            ? 'true'
+            : 'false',
         })
         const rejected = [
           'conflict',
           'untagged',
           'new-owner',
           'network',
+          'published-state-changed',
         ].includes(state)
         const createdDraft = ['absent', 'tagged-retry'].includes(state)
         expect(publish.status).toBe(state === 'network' ? 42 : rejected ? 1 : 0)
@@ -669,6 +676,69 @@ printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
         } else {
           expect(fs.existsSync(created)).toBe(false)
         }
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each([
+    ['', '1', 1, ''],
+    ['true', '1', 1, ''],
+    ['true', '0', 0, 'read_only=false\n'],
+    ['false', '1', 0, 'read_only=true\n'],
+  ])(
+    'rechecks approved candidates before writes (draft: %s, RPC: %s)',
+    (draft, rpcStatus, status, output) => {
+      const root = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'release-svm-recheck-'),
+      )
+      try {
+        const step = 'Recheck Solana peers after approval'
+        for (const before of [
+          'Verify the reviewed candidate',
+          'Recheck the publish ref',
+        ]) {
+          expect(order.indexOf(before)).toBeLessThan(order.indexOf(step))
+        }
+        for (const after of [
+          'Create the maintenance branch',
+          'Tag the stamped source',
+          'Attest the release assets',
+          'Resume and publish the release',
+        ]) {
+          expect(order.indexOf(step)).toBeLessThan(order.indexOf(after))
+        }
+        fs.writeFileSync(
+          path.join(root, 'gh'),
+          '#!/bin/bash\nif [ -n "$TEST_DRAFT" ]; then printf "v2.13.0\\t%s\\n" "$TEST_DRAFT"; fi\n',
+          { mode: 0o755 },
+        )
+        fs.writeFileSync(
+          path.join(root, 'node'),
+          '#!/bin/bash\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/rpc"\nexit "$TEST_RPC_STATUS"\n',
+          { mode: 0o755 },
+        )
+        const result = run(step, root, {
+          PATH: `${root}:${process.env.PATH}`,
+          VERSION: '2.13.0',
+          RUNNER_TEMP: root,
+          GITHUB_OUTPUT: path.join(root, 'output'),
+          GITHUB_STEP_SUMMARY: path.join(root, 'summary'),
+          TEST_DRAFT: draft,
+          TEST_RPC_STATUS: rpcStatus,
+        })
+        expect(result.status).toBe(status)
+        const receipt = path.join(root, 'output')
+        expect(
+          fs.existsSync(receipt) ? fs.readFileSync(receipt, 'utf8') : '',
+        ).toBe(output)
+        const rpc = path.join(root, 'rpc')
+        if (draft === 'false') expect(fs.existsSync(rpc)).toBe(false)
+        else
+          expect(fs.readFileSync(rpc, 'utf8')).toContain(
+            `${root}/candidate/dist\n`,
+          )
       } finally {
         fs.rmSync(root, { recursive: true, force: true })
       }

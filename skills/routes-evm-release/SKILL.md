@@ -28,7 +28,7 @@ Invoking this skill grants no authority. Each of these actions needs explicit hu
 - Deleting a tag or a draft release.
 - Changing a repository setting.
 
-A dry run has read-only repository permissions and uses no deployer key. Dispatch one only when the user asked for it. A request to prepare, inspect or explain authorizes read-only work only.
+A dry run has read-only repository permissions. Its Solana peer check uses the existing `ALCHEMY_API_KEY`, not the deployer key. Dispatch one only when the user asked for it. A request to prepare, inspect or explain authorizes read-only work only.
 
 An authorization covers the named repository, branch and version. Do not ask again when it already covers the exact action. Do not extend it to another action.
 
@@ -54,6 +54,8 @@ Each release has two tags:
 ## Dry run
 
 `dry_run` defaults to ticked. Only the publish job has write or attestation permissions, and it waits for `release` environment approval. Neither job needs the deployer key.
+
+The approved job rechecks finalized Solana peers against the reviewed candidate through Alchemy before remote writes. A retry of an already-published release compares tags and assets without calling RPC or writing remote state. Address Impact and Reproduce release use neither RPC nor the Alchemy secret.
 
 After authorization for this exact dispatch, set `WORKFLOW_REF` to the reviewed short branch name (`main` or `releases/<major>.<minor>.x`):
 

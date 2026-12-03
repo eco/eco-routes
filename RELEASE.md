@@ -15,14 +15,16 @@ to land; this workflow does not change the live deployment configuration.
 
 1. Open **Actions → Release → Run workflow**. Select `main` for a new release
    line, or use the branch that [owns patches for this line](#patching-an-earlier-line).
-   Leave `dry_run` ticked. The build needs no approval or write permissions.
+   Leave `dry_run` ticked. It uses `ALCHEMY_API_KEY` for read-only Solana RPC,
+   but needs no approval, write permissions, or deployer key.
 2. Confirm the deployer matches the intended wallet. Review the addresses and
    changes. The `release-v<version>-dry-run` artifact has the assets under `dist/`.
 3. Run the workflow again from the same branch with `dry_run` unticked. Copy
    the summary's commit SHA into `commit` and its candidate digest into `digest`.
 4. A `release` environment reviewer approves the publish job. It verifies the
-   rebuilt assets and stamped source against the reviewed digest before
-   pushing any tag. If the branch or candidate changed, review a new dry run.
+   rebuilt assets, stamped source, and release ref. It rechecks Solana peers
+   from the reviewed candidate before any remote write. If the branch or
+   candidate changed, review a new dry run.
 
 ### Coordinate with the Solana release
 
@@ -38,11 +40,14 @@ no Tron LayerZero peer. The Release workflow fails before uploading a candidate
 until the pin points to a new SVM release with fresh program IDs for the
 affected provers. A new version that reuses incompatible IDs still fails.
 
-The workflow reads the finalized mainnet Hyperlane, LayerZero and CCTP peer
-accounts. A missing account or a funded system account with no data is still
-uninitialized. An initialized account must match the candidate's released peers
-exactly, regardless of order. Incompatible state or an RPC error blocks both
-dry runs and publish runs.
+Both checks read finalized mainnet Hyperlane, LayerZero and CCTP peer accounts
+through Alchemy, using the existing `ALCHEMY_API_KEY` secret. The approved job
+uses the reviewed manifest and archived program IDs, not a new SVM download.
+Uninitialized accounts pass. Initialized peers must match the candidate
+exactly, regardless of order. An RPC failure blocks the run; HTTP 429 gets at
+most two retries. An already-published retry verifies its tags and assets
+without calling Solana RPC or writing remote state. Address Impact and
+Reproduce release do not call chain RPC or use this API key.
 
 After both releases exist, deploy both sides. EVM/Tron deploy and verify use
 the released `resolved-instances.json`, not operator-supplied Solana IDs. The
@@ -323,6 +328,8 @@ A repository administrator sets these once:
   `release` for deployment, which must verify its signer against the release
   manifest before broadcasting. Changing the public address moves every
   instance in the next release.
+- **Repository secret `ALCHEMY_API_KEY`**: grants read access to Solana mainnet
+  for the two Release peer checks. No alternative RPC is used.
 - **Tag ruleset** that forbids updating or deleting `v*` and `deploy/*`.
   This does not restrict tag creation. GitHub releases remain mutable;
   the workflow does not replace published assets.

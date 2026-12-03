@@ -47,6 +47,7 @@ import {
   SVM_PROGRAM_IDS,
   type SvmProvenance,
 } from './svm'
+import { planSvmReadiness, type SvmReadinessCheck } from './svm-readiness-plan'
 import {
   PLACEHOLDER_VERSION,
   readVersion,
@@ -102,7 +103,7 @@ interface Manifest {
   derivation: { domain: string; vanityPrefix: string }
   factories: { createx: typeof CREATEX; tronCreate2?: typeof TRON_CREATE2 }
   deployer: string
-  svm?: SvmProvenance
+  svm?: SvmProvenance & { readiness: SvmReadinessCheck[] }
   contracts: Record<
     string,
     {
@@ -438,9 +439,6 @@ export function verifyDist(outDir: string, prefix?: string): void {
   const { config, svm } = resolveSvm(JSON.parse(read('instances.json')), () =>
     fs.readFileSync(path.join(outDir, SVM_PROGRAM_IDS)),
   )
-  if (JSON.stringify(manifest.svm) !== JSON.stringify(svm?.provenance)) {
-    throw new Error(`${MANIFEST} does not match the pinned Solana program IDs`)
-  }
   if (svm && read(RESOLVED_INSTANCES) !== json(config)) {
     throw new Error(
       `${RESOLVED_INSTANCES} does not match the Solana peer inputs`,
@@ -522,9 +520,27 @@ export function verifyDist(outDir: string, prefix?: string): void {
 
   const topology = readTopology(read(TOPOLOGY), config)
 
-  if (read(SERVICE_ADDRESSES) !== json(serviceAddresses(topology, addresses))) {
+  const service = serviceAddresses(topology, addresses)
+  if (read(SERVICE_ADDRESSES) !== json(service)) {
     throw new Error(
       `${SERVICE_ADDRESSES} does not follow from the release topology`,
+    )
+  }
+  if (
+    JSON.stringify(manifest.svm) !==
+    JSON.stringify(
+      svm && {
+        ...svm.provenance,
+        readiness: planSvmReadiness(
+          config,
+          service.chains,
+          JSON.parse(svm.programIds.toString('utf8')),
+        ),
+      },
+    )
+  ) {
+    throw new Error(
+      `${MANIFEST} does not match the pinned Solana program IDs and peers`,
     )
   }
 }
@@ -615,13 +631,14 @@ export function buildRelease(options: BuildOptions): string {
     ),
   })
   fs.writeFileSync(inRoot('release', 'addresses.json'), json(addresses))
+  const service = serviceAddresses(topology, addresses)
 
   const assets: Record<string, string | Buffer> = {
     'addresses.json': json(addresses),
     'instances.json': instancesFile,
     'salts.json': saltsFile,
     [TOPOLOGY]: topologyFile,
-    [SERVICE_ADDRESSES]: json(serviceAddresses(topology, addresses)),
+    [SERVICE_ADDRESSES]: json(service),
     ...(svm && {
       [SVM_PROGRAM_IDS]: svm.programIds,
       [RESOLVED_INSTANCES]: json(config),
@@ -692,7 +709,16 @@ export function buildRelease(options: BuildOptions): string {
     },
     factories: factories(config),
     deployer: addresses.deployer,
-    ...(svm && { svm: svm.provenance }),
+    ...(svm && {
+      svm: {
+        ...svm.provenance,
+        readiness: planSvmReadiness(
+          config,
+          service.chains,
+          JSON.parse(svm.programIds.toString('utf8')),
+        ),
+      },
+    }),
     contracts: Object.fromEntries(
       released.map((contract) => [
         contractName(contract),

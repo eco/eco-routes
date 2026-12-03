@@ -172,12 +172,14 @@ jobs:
 
       - name: Check Solana peer compatibility
         if: steps.plan.outputs.version != ''
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
         run: |
           if [ ! -f "$RUNNER_TEMP/candidate/dist/svm-program-ids.json" ]; then
             echo "::error::Set svmVersion in release/instances.json before releasing."
             exit 1
           fi
-          yarn tsx scripts/release/svm-ready.ts "$RUNNER_TEMP/candidate/dist" | tee -a "$GITHUB_STEP_SUMMARY"
+          node scripts/release/svm-ready.cjs "$RUNNER_TEMP/candidate/dist" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Summarize the release candidate
         if: steps.plan.outputs.version != ''
@@ -280,8 +282,28 @@ jobs:
             fi
           fi
 
+      - name: Recheck Solana peers after approval
+        id: svm_recheck
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: |
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | [.tag_name, .draft] | @tsv')
+          draft=$(awk -F '\t' -v tag="v${VERSION}" '$1 == tag { print $2 }' <<< "$releases")
+          case "$draft" in
+            false) echo "read_only=true" >> "$GITHUB_OUTPUT" ;;
+            ''|true)
+              env -u GH_TOKEN node scripts/release/svm-ready.cjs "$RUNNER_TEMP/candidate/dist" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "read_only=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo "::error::Unexpected release state for v${VERSION}"; exit 1 ;;
+          esac
+
       # A promotion must not leave the previous line without a branch if freezing fails.
       - name: Create the maintenance branch
+        if: steps.svm_recheck.outputs.read_only == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -324,6 +346,8 @@ jobs:
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$commit" --jq .ref
 
       - name: Tag the stamped source
+        env:
+          READ_ONLY: ${{ steps.svm_recheck.outputs.read_only }}
         run: |
           git apply --index --include='contracts/**' --include='release/addresses.json' "$RUNNER_TEMP/candidate/stamped.patch"
           cmp release/addresses.json "$RUNNER_TEMP/candidate/dist/addresses.json"
@@ -337,11 +361,15 @@ jobs:
             git fetch --no-tags origin "refs/tags/${tag}"
             test "$(git rev-parse "FETCH_HEAD^{tree}")" = "$(git rev-parse "${commit}^{tree}")"
             test "$(git rev-parse "FETCH_HEAD^")" = "$(git rev-parse HEAD)"
+          elif [ "$READ_ONLY" = true ]; then
+            echo "::error::The published release is missing ${ref}."
+            exit 1
           else
             git push origin "${commit}:refs/tags/${tag}"
           fi
 
       - name: Attest the release assets
+        if: steps.svm_recheck.outputs.read_only == 'false'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/candidate/dist/*
@@ -349,6 +377,7 @@ jobs:
       - name: Resume and publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          READ_ONLY: ${{ steps.svm_recheck.outputs.read_only }}
         run: |
           tag="v${VERSION}"
           candidate="$RUNNER_TEMP/candidate"
@@ -357,6 +386,10 @@ jobs:
           releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | [.tag_name, .draft, .prerelease] | @tsv')
           draft=$(awk -F '\t' -v tag="$tag" '$1 == tag { print $2 }' <<< "$releases")
+          if [ "$READ_ONLY" = true ] && [ "$draft" != false ]; then
+            echo "::error::Release $tag changed during verification."
+            exit 1
+          fi
           case "$draft" in
             '')
               existing=
