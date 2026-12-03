@@ -9,6 +9,7 @@ import {
   type SaltsConfig,
 } from '../config'
 import { validateConfig } from '../rules'
+import { resolveSvm } from '../svm'
 
 const DEPLOYER = '0x1111111111111111111111111111111111111111'
 
@@ -450,11 +451,24 @@ describe('the release configuration of this repository', () => {
       fs.readFileSync(path.join(__dirname, '../../../release', file), 'utf8'),
     )
 
-  // The pull request check cannot build a release before the first one exists,
-  // so this is what catches a broken rule in a change to either file.
-  it('breaks no rule', () => {
-    expect(() =>
-      validateConfig(read('instances.json'), read('salts.json')),
-    ).not.toThrow()
+  it('breaks no rule after resolving the release template offline', () => {
+    const programIds = Buffer.from(
+      JSON.stringify({
+        hyper_prover: {
+          address: 'Eco8nUaVtNw3pXDVn8dtyjE5fhe47D4RQ6pykQ3Q5n6o',
+        },
+        layerzero_prover: {
+          address: 'EcoqBdx7pogm3XSw7MesckyvEHEhDBYtMDXSmyfH5drh',
+        },
+        polymer_prover: {
+          address: 'EcoRW3SykP1PEH21hchgmmi7bKpWfvbjUWbtL3C7insw',
+        },
+        cctp_prover: {
+          address: 'Eco15kAffgJXRztRGzc8SLrLasEAkfrsc4jc31VgANSk',
+        },
+      }),
+    )
+    const { config } = resolveSvm(read('instances.json'), () => programIds)
+    validateConfig(config, read('salts.json'))
   })
 })
