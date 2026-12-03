@@ -33,6 +33,7 @@
           { "domain": 143, "chainId": 143 },
           { "domain": 480, "chainId": 480 },
           { "domain": 999, "chainId": 999 },
+          { "domain": 2020, "chainId": 2020 },
           { "domain": 5042, "chainId": 5042 },
           { "domain": 8453, "chainId": 8453 },
           { "domain": 9745, "chainId": 9745 },
@@ -99,6 +100,11 @@
       "tvm": true,
       "args": { "nativeErc20": "0x0000000000000000000000000000000000000000" }
     },
+    "LocalProverTron": {
+      "contract": "contracts/prover/LocalProverTron.sol:LocalProverTron",
+      "tvm": true,
+      "args": { "portal": "@PortalTron" }
+    },
     "HyperProverTron": {
       "contract": "contracts/prover/HyperProver.sol:HyperProver",
       "tvm": true,
@@ -114,6 +120,7 @@
           { "domain": 143, "chainId": 143 },
           { "domain": 480, "chainId": 480 },
           { "domain": 999, "chainId": 999 },
+          { "domain": 2020, "chainId": 2020 },
           { "domain": 5042, "chainId": 5042 },
           { "domain": 8453, "chainId": 8453 },
           { "domain": 9745, "chainId": 9745 },
@@ -202,6 +209,7 @@
         "domainConfig": {
           "$withoutOwnChain": [
             { "domain": "5009297550715157269", "chainId": 1 },
+            { "domain": "6916147374840168594", "chainId": 2020 },
             { "domain": "15971525489660198786", "chainId": 8453 }
           ]
         }
@@ -236,6 +244,7 @@
         },
         "56": { "args": { "members": ["@LayerZeroProver"] } },
         "146": { "args": { "members": ["@LayerZeroProver"] } },
+        "2020": { "args": { "members": ["@CCIPProver", "@HyperProver"] } },
         "4663": { "args": { "members": ["@LayerZeroProver"] } },
         "8453": {
           "args": {

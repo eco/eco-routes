@@ -26,4 +26,12 @@ contract LocalProverTron is LocalProver {
     ) internal override {
         TronTransfer.transfer(token, to, amount);
     }
+
+    /**
+     * @notice Returns the semantic version of this contract independently of LocalProver
+     * @return Version string in semantic format
+     */
+    function version() external pure override returns (string memory) {
+        return "0.0.0";
+    }
 }

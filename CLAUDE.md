@@ -71,7 +71,7 @@ Portal (Main Contract)
 └── ISemver (version(), defined in Portal itself)
 ```
 
-Every deployed contract (`Portal`, `PortalTron`, `IntentChainer` and each prover) defines its own `version()`; there is no shared `Semver` base. Keep it that way: a `version()` in a shared base changes the bytecode of every contract that inherits it. The one exception is `LocalProverTron`, which inherits `LocalProver`'s. The list is `VERSIONED_CONTRACTS` in `scripts/release/versions.ts`, and `scripts/release/tests/contract-versions.spec.ts` fails if `version()` is defined anywhere else. A release stamps the contracts named in `release/instances.json`; `PortalTron` is not released and stays at `0.0.0`.
+Every released contract defines its own `version()`. `LocalProverTron` overrides `LocalProver.version()` so the release can stamp either one without changing the other's bytecode. `VERSIONED_CONTRACTS` in `scripts/release/versions.ts` lists the versioned contracts. A release stamps only those named in `release/instances.json`.
 
 **Portal** serves as a unified entry point combining source chain (intent creation/funding) and destination chain (fulfillment) functionality in a single contract.
 

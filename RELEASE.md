@@ -101,6 +101,9 @@ the EVM address being derived. The Tron CREATE2 address then commits to the
 actual EVM peer. The EVM constructor uses that resolved Tron address from
 the same release. A change to either side moves the pair.
 
+`LocalProverTron` handles same-chain intents and Tron USDT transfers. The
+Tron aggregator uses Hyperlane and LayerZero only.
+
 Only listed instances have frozen addresses. The `Executor` and `VaultTron`
 created inside `PortalTron` have transaction-specific addresses and must be
 verified after deployment.

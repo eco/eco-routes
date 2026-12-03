@@ -111,6 +111,17 @@
       "AggregatorProver"
     ]
   },
+  "2020": {
+    "name": "Ronin",
+    "instances": [
+      "Portal",
+      "IntentChainer",
+      "LocalProver",
+      "HyperProver",
+      "CCIPProver",
+      "AggregatorProver"
+    ]
+  },
   "4663": {
     "name": "Robinhood",
     "instances": [
@@ -208,6 +219,7 @@
     "name": "Tron",
     "instances": [
       "PortalTron",
+      "LocalProverTron",
       "HyperProverTron",
       "LayerZeroProverTron",
       "PolymerProverTron",

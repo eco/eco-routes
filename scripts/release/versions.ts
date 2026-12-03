@@ -14,12 +14,11 @@ export const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/
 
 // Captures everything around the literal so a rewrite changes nothing else
 const VERSION_LITERAL_REGEX =
-  /(function version\(\) external pure returns \(string memory\) \{\s*return ")([^"]*)(";\s*\})/g
+  /(function version\(\) external pure(?: virtual| override)? returns \(string memory\) \{\s*return ")([^"]*)(";\s*\})/g
 
 /**
- * The deployed contracts, each defining its own version(). There is no shared
- * base: a version() in one would change every inheriting contract's bytecode
- * at once.
+ * The deployed contracts, each defining its own version(). A deployed subclass
+ * overrides its parent's version() so the two can be stamped independently.
  */
 export const VERSIONED_CONTRACTS = [
   'contracts/Portal.sol',
@@ -31,6 +30,7 @@ export const VERSIONED_CONTRACTS = [
   'contracts/prover/HyperProver.sol',
   'contracts/prover/LayerZeroProver.sol',
   'contracts/prover/LocalProver.sol',
+  'contracts/prover/LocalProverTron.sol',
   'contracts/prover/MetaProver.sol',
   'contracts/prover/PolymerProver.sol',
 ]

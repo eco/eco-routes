@@ -24,8 +24,12 @@ describe('versions', () => {
     )
   })
 
-  it('reads back the version it wrote', () => {
-    expect(readVersion(writeVersion(VERSIONED_CONTRACT, '3.2.7'))).toBe('3.2.7')
+  it.each(['', ' virtual', ' override'])('restamps version()%s', (modifier) => {
+    const source = VERSIONED_CONTRACT.replace(
+      'pure returns',
+      `pure${modifier} returns`,
+    )
+    expect(readVersion(writeVersion(source, '3.2.7'))).toBe('3.2.7')
   })
 
   it('refuses a source without a version() of the expected shape', () => {
