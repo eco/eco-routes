@@ -11,7 +11,10 @@
       "args": {
         "portal": "@Portal",
         "provers": ["@self", "$solana_hyper_prover"],
-        "domainConfig": [{ "domain": 1, "chainId": 1 }]
+        "domainConfig": [
+          { "domain": 1, "chainId": 1 },
+          { "domain": 10, "chainId": 10 }
+        ]
       },
       "deployArgs": ["mailbox"]
     },

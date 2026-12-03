@@ -2,7 +2,14 @@ import { createHash } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { concat, encodeAbiParameters, keccak256, pad, slice } from 'viem'
+import {
+  concat,
+  encodeAbiParameters,
+  getContractAddress,
+  keccak256,
+  pad,
+  slice,
+} from 'viem'
 import { buildRelease, verifyDist } from '../build'
 import { entriesOf, type ReleaseConfig, type SaltsConfig } from '../config'
 import type { AddressesFile } from '../derive'
@@ -150,8 +157,17 @@ describe('buildRelease', () => {
 
   it('publishes what each chain wires every constructor to, deployment inputs left as $name', () => {
     const { Portal, HyperProver, AggregatorProver } = first.addresses.production
-    const wiring = JSON.parse(dist(firstRoot)['wiring.json'])
+    const assets = dist(firstRoot)
+    const wiring = JSON.parse(assets['wiring.json'])
     const contract = (name: string) => `contracts/${name}.sol:${name}`
+    const runtime = (name: string) =>
+      keccak256(
+        JSON.parse(assets[`${name}.artifact.json`]).deployedBytecode.object,
+      )
+    const vaultImplementation = getContractAddress({
+      from: Portal.address,
+      nonce: 1n,
+    })
 
     expect(wiring.version).toBe('1.0.0')
     expect(wiring.chains['10']).toEqual({
@@ -161,8 +177,26 @@ describe('buildRelease', () => {
           contract: contract('Portal'),
           codeVersion: '1.0.0',
           address: Portal.address,
+          // Its only immutable holds the zero address, as in the template
+          runtimeCodeHash: runtime('Portal'),
           constructor: {
             nativeErc20: '0x0000000000000000000000000000000000000000',
+          },
+          creates: {
+            vaultImplementation,
+            executor: getContractAddress({ from: Portal.address, nonce: 2n }),
+          },
+          vaults: {
+            deployer: Portal.address,
+            initCodeHash: keccak256(
+              concat([
+                wiring.vaultProxyCreationCode,
+                encodeAbiParameters(
+                  [{ type: 'address' }],
+                  [vaultImplementation],
+                ),
+              ]),
+            ),
           },
         },
         HyperProver: {
@@ -173,17 +207,22 @@ describe('buildRelease', () => {
             mailbox: '$mailbox',
             portal: Portal.address,
             provers: [pad(HyperProver.address), '$solana_hyper_prover'],
-            domainConfig: [{ domain: '1', chainId: '1' }],
+            domainConfig: [
+              { domain: '1', chainId: '1' },
+              { domain: '10', chainId: '10' },
+            ],
           },
         },
         AggregatorProver: {
           contract: contract('AggregatorProver'),
           codeVersion: '1.0.0',
           address: AggregatorProver.chains['10'].address,
+          runtimeCodeHash: runtime('AggregatorProver'),
           constructor: { members: [pad(HyperProver.address)] },
         },
       },
     })
+    expect(wiring.vaultProxyCreationCode).toMatch(/^0x[0-9a-f]+$/)
     expect(Object.keys(wiring.chains['11'].contracts)).toEqual(['Portal'])
     expect(wiring.solana).toBeUndefined()
   })
@@ -245,6 +284,11 @@ describe('buildRelease', () => {
           args: { members: ['@HyperProverTron'] },
         }
         args.provers = [...entriesOf(args.provers), '@peer:HyperProverTron']
+        // The Tron lane, which HyperProverTron's table mirrors without Tron
+        args.domainConfig = [
+          ...entriesOf(args.domainConfig),
+          { domain: Number(tron), chainId: Number(tron) },
+        ]
       })
       update<SaltsConfig>('salts', ({ production }) => {
         production.HyperProver.salt = salt
@@ -305,7 +349,10 @@ describe('buildRelease', () => {
         DEPLOYER,
         before.production.PortalTron.address,
         [pad(before.production.HyperProver.address)],
-        [{ domain: 1n, chainId: 1n }],
+        [
+          { domain: 1n, chainId: 1n },
+          { domain: 10n, chainId: 10n },
+        ],
       ],
     )
     const initCodeHash = keccak256(concat([artifact.bytecode.object, args]))
@@ -450,6 +497,15 @@ describe('buildRelease', () => {
           '@svm:hyper_prover',
           '@peer:HyperProverTron',
         ]
+        const lanes = [
+          { domain: 1, chainId: 1 },
+          { domain: 10, chainId: 10 },
+          { domain: 1399811149, chainId: 1399811149 },
+        ]
+        HyperProver.args.domainConfig = [
+          ...lanes,
+          { domain: Number(tron), chainId: Number(tron) },
+        ]
         config.production.PortalTron = { ...Portal, tvm: true }
         config.production.HyperProverTron = {
           contract: HyperProver.contract,
@@ -459,6 +515,7 @@ describe('buildRelease', () => {
             portal: '@PortalTron',
             mailbox: '$deployer',
             provers: ['@HyperProver', '@svm:hyper_prover'],
+            domainConfig: lanes,
           },
         }
       })
@@ -695,7 +752,8 @@ describe('buildRelease', () => {
     const root = checkout()
     const file = path.join(root, 'release', 'topology.json')
     const topology = JSON.parse(fs.readFileSync(file, 'utf8'))
-    topology['11'].instances.push('HyperProver')
+    // A chain with no bridge prover: adding one would change every peer's lanes
+    topology['12'] = { name: 'Another fixture chain', instances: ['Portal'] }
     fs.writeFileSync(file, JSON.stringify(topology))
 
     const second = build(root, '1.1.0', first.addresses)
@@ -705,10 +763,22 @@ describe('buildRelease', () => {
     expect(versions(root)).toEqual(versions(firstRoot))
     expect(second.addresses.exceptions).toEqual([])
     expect(
-      JSON.parse(dist(root)['service-addresses.json']).chains['11'].HyperProver,
-    ).toBe(first.addresses.production.HyperProver.address)
+      JSON.parse(dist(root)['service-addresses.json']).chains['12'].Portal,
+    ).toBe(first.addresses.production.Portal.address)
     expect(manifest(root).assets['topology.json']).not.toBe(
       manifest(firstRoot).assets['topology.json'],
+    )
+  })
+
+  it('refuses a domain table that leaves out a chain hosting the prover', () => {
+    const root = checkout()
+    const file = path.join(root, 'release', 'topology.json')
+    const topology = JSON.parse(fs.readFileSync(file, 'utf8'))
+    topology['11'].instances.push('HyperProver')
+    fs.writeFileSync(file, JSON.stringify(topology))
+
+    expect(() => build(root, '1.1.0', first.addresses)).toThrow(
+      'HyperProver: domain table [1, 10] does not list exactly its lanes [1, 10, 11]',
     )
   })
 

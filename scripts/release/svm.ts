@@ -2,12 +2,16 @@ import { execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { PublicKey } from '@solana/web3.js'
 import type { Hex } from 'viem'
-import type { Args, ArgValue, ReleaseConfig } from './config'
+import {
+  SVM_PEER,
+  type Args,
+  type ArgValue,
+  type ReleaseConfig,
+} from './config'
 
 export const SVM_PROGRAM_IDS = 'svm-program-ids.json'
 export const RESOLVED_INSTANCES = 'resolved-instances.json'
 const REPOSITORY = 'eco/eco-routes-svm'
-const PEER_PREFIX = '@svm:'
 const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
 // Hyperlane authenticates the dispatcher, and LayerZero authenticates the OApp.
@@ -74,13 +78,13 @@ export function resolveSvm(
   const peers: SvmProvenance['peers'] = {}
 
   const resolve = (value: ArgValue): ArgValue => {
-    if (typeof value === 'string' && value.startsWith(PEER_PREFIX)) {
+    if (typeof value === 'string' && value.startsWith(SVM_PEER)) {
       if (!programIds) {
         throw new Error(
           'release/instances.json needs svmVersion for @svm peers',
         )
       }
-      const name = value.slice(PEER_PREFIX.length) as BridgeProgram
+      const name = value.slice(SVM_PEER.length) as BridgeProgram
       if (!Object.prototype.hasOwnProperty.call(SEEDS, name)) {
         throw new Error(`Unknown Solana bridge program: ${name}`)
       }
@@ -128,10 +132,8 @@ export function resolveSvm(
   }
 }
 
-export function readProgramId(
-  programs: ProgramIds,
-  name: BridgeProgram,
-): PublicKey {
+/** A program's ID from program-ids.json; fails unless it is a non-default public key */
+export function readProgramId(programs: ProgramIds, name: string): PublicKey {
   const address = programs?.[name]?.address
   if (typeof address !== 'string' || address === PublicKey.default.toBase58()) {
     throw new Error(`program-ids.json: invalid ${name}.address`)

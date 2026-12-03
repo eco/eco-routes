@@ -15,6 +15,17 @@ const config: ReleaseConfig = {
   schema: 1,
   svmVersion: '3.4.0',
   production: {
+    HyperProver: { contract: 'HyperProver.sol:HyperProver', args: {} },
+    HyperProverTron: {
+      contract: 'HyperProver.sol:HyperProver',
+      tvm: true,
+      args: {},
+    },
+    LayerZeroProverTron: {
+      contract: 'LayerZeroProver.sol:LayerZeroProver',
+      tvm: true,
+      args: {},
+    },
     LayerZeroProver: {
       contract: 'LayerZeroProver.sol:LayerZeroProver',
       args: {
@@ -200,4 +211,18 @@ it('retries HTTP 429 at most twice and does not retry peer mismatch', async () =
     check(alchemyReadAccounts('fixture-key', limited)),
   ).rejects.toThrow('HTTP 429')
   expect(limited).toHaveBeenCalledTimes(3)
+})
+
+it('finds each chain peer by its contract, whatever the instance is called', () => {
+  const { CCTPProver, ...rest } = config.production
+  const renamed: ReleaseConfig = {
+    ...config,
+    production: { ...rest, CctpBridge: CCTPProver },
+  }
+  const { CCTPProver: address, ...others } = chains['1']
+  const renamedChains = { ...chains, '1': { ...others, CctpBridge: address } }
+
+  expect(planSvmReadiness(renamed, renamedChains, programs)).toEqual(
+    svm.readiness,
+  )
 })

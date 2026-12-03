@@ -12,6 +12,11 @@ import {
   entriesOf,
   instanceOrder,
   integer,
+  peerReferences,
+  references,
+  SOLANA_CHAIN_ID,
+  svmReferences,
+  TRON_CHAIN_ID,
   WITHOUT_OWN_CHAIN,
   type Args,
   type ArgValue,
@@ -221,4 +226,144 @@ export function validateConfig(
     )
   }
   instanceOrder(config)
+}
+
+/** Chain ID → the instances deployed there, as release/topology.json lists them */
+export type TopologyInstances = Record<string, { instances: string[] }>
+
+const sorted = (values: Iterable<string>): string[] =>
+  [...new Set(values)].sort()
+
+const sameList = (left: string[], right: string[]): boolean =>
+  JSON.stringify(left) === JSON.stringify(right)
+
+/** The chain IDs a domain table lists, sorted */
+const tableChains = (table: ArgValue | undefined): string[] =>
+  sorted(
+    fieldsOf(table).flatMap((entry) => {
+      const chain = integer(entry.chainId)
+
+      return chain === undefined ? [] : [chain.toString()]
+    }),
+  )
+
+const isContract = (
+  config: ReleaseConfig,
+  name: string,
+  contract: string,
+): boolean => contractName(config.production[name].contract) === contract
+
+/** An aggregator's members on one chain must be exactly the chain's bridge provers */
+function memberDrift(
+  config: ReleaseConfig,
+  chain: string,
+  instances: string[],
+): string[] {
+  const bridges = sorted(
+    instances.filter(
+      (name) =>
+        contractName(config.production[name].contract) in WHITELIST_PARAMETER,
+    ),
+  )
+
+  return instances
+    .filter((name) => isContract(config, name, 'AggregatorProver'))
+    .flatMap((name) => {
+      const members = sorted(
+        entriesOf(argsOn(config.production[name], chain).members).map(
+          (member) => String(member).replace(/^@/, ''),
+        ),
+      )
+
+      if (sameList(members, bridges)) return []
+
+      return [
+        `${name} on chain ${chain}: members [${members.join(', ')}] are not the chain's bridge provers [${bridges.join(', ')}]`,
+      ]
+    })
+}
+
+/**
+ * An EVM prover's domain table must list exactly the chains that host it,
+ * Tron when its Tron peer is hosted, and Solana when it trusts a Solana
+ * program. A Tron prover's table must be its EVM peer's without Tron.
+ */
+function laneDrift(
+  config: ReleaseConfig,
+  name: string,
+  hostsOf: (name: string) => string[],
+): string[] {
+  const instance = config.production[name]
+  const lanes = tableChains(instance.args.domainConfig)
+
+  if (instance.tvm) {
+    const evmPeer = references(instance.args).find(
+      (other) =>
+        config.production[other].contract === instance.contract &&
+        !config.production[other].tvm,
+    )
+
+    if (!evmPeer) {
+      return [
+        `${name}: trusts no EVM ${contractName(instance.contract)} to mirror`,
+      ]
+    }
+
+    const expected = tableChains(
+      config.production[evmPeer].args.domainConfig,
+    ).filter((chain) => chain !== TRON_CHAIN_ID)
+
+    if (sameList(lanes, expected)) return []
+
+    return [
+      `${name}: domain table [${lanes.join(', ')}] does not mirror ${evmPeer}'s without Tron [${expected.join(', ')}]`,
+    ]
+  }
+
+  const tron = peerReferences(instance.args).some((peer) =>
+    hostsOf(peer).includes(TRON_CHAIN_ID),
+  )
+  const solana = svmReferences(instance.args).length > 0
+  const expected = sorted([
+    ...hostsOf(name),
+    ...(tron ? [TRON_CHAIN_ID] : []),
+    ...(solana ? [SOLANA_CHAIN_ID] : []),
+  ])
+
+  if (sameList(lanes, expected)) return []
+
+  return [
+    `${name}: domain table [${lanes.join(', ')}] does not list exactly its lanes [${expected.join(', ')}]`,
+  ]
+}
+
+/**
+ * Where hand-edited lists must agree with the topology, so that hosting a
+ * prover without its lanes or members, or leaving a stale lane, fails the
+ * build. Takes the configuration as written: `@svm:` references are what
+ * mark a Solana lane. Only hosted instances are checked.
+ */
+export function topologyProblems(
+  config: ReleaseConfig,
+  topology: TopologyInstances,
+): string[] {
+  const hostsOf = (name: string): string[] =>
+    Object.entries(topology)
+      .filter(([, { instances }]) => instances.includes(name))
+      .map(([chain]) => chain)
+
+  return [
+    ...Object.entries(topology).flatMap(([chain, { instances }]) =>
+      memberDrift(config, chain, instances),
+    ),
+    ...Object.keys(config.production)
+      .filter(
+        (name) =>
+          hostsOf(name).length > 0 &&
+          HAS_DOMAIN_TABLE.includes(
+            contractName(config.production[name].contract),
+          ),
+      )
+      .flatMap((name) => laneDrift(config, name, hostsOf)),
+  ]
 }

@@ -43,7 +43,11 @@ export interface SaltsConfig {
 /** A reference to this instance's own address */
 export const SELF = '@self'
 export const TRON_CHAIN_ID = '728126428'
+/** The chain ID the provers' domain tables use for Solana mainnet */
+export const SOLANA_CHAIN_ID = '1399811149'
 export const PEER = '@peer:'
+/** A 32-byte peer derived from the pinned SVM release's program, `@svm:<program>` */
+export const SVM_PEER = '@svm:'
 
 /**
  * Contracts that may have another address on one chain. No contract on
@@ -144,6 +148,17 @@ export function peerReferences(args: Args): string[] {
       strings(args)
         .filter((value) => value.startsWith(PEER))
         .map((value) => value.slice(PEER.length)),
+    ),
+  ).sort()
+}
+
+/** The Solana programs (`@svm:<program>`) these arguments trust, sorted */
+export function svmReferences(args: Args): string[] {
+  return Array.from(
+    new Set(
+      strings(args)
+        .filter((value) => value.startsWith(SVM_PEER))
+        .map((value) => value.slice(SVM_PEER.length)),
     ),
   ).sort()
 }

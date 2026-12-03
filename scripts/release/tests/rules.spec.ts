@@ -8,7 +8,7 @@ import {
   type ReleaseConfig,
   type SaltsConfig,
 } from '../config'
-import { validateConfig } from '../rules'
+import { topologyProblems, validateConfig } from '../rules'
 import { resolveSvm } from '../svm'
 
 const DEPLOYER = '0x1111111111111111111111111111111111111111'
@@ -470,5 +470,55 @@ describe('the release configuration of this repository', () => {
     )
     const { config } = resolveSvm(read('instances.json'), () => programIds)
     validateConfig(config, read('salts.json'))
+  })
+
+  describe('topologyProblems', () => {
+    const instances = (): ReleaseConfig => read('instances.json')
+    const topology = () => read('topology.json')
+
+    it('finds the release topology, member lists and domain tables in agreement', () => {
+      expect(topologyProblems(instances(), topology())).toEqual([])
+    })
+
+    it('fails when a chain hosts a bridge prover its aggregator leaves out', () => {
+      const config = instances()
+      config.production.AggregatorProver.chains!['146'].args.members = [
+        '@LayerZeroProver',
+      ]
+
+      expect(topologyProblems(config, topology())).toEqual([
+        "AggregatorProver on chain 146: members [LayerZeroProver] are not the chain's bridge provers [CCTPProver, LayerZeroProver]",
+      ])
+    })
+
+    it('fails when a domain table keeps a lane the topology no longer hosts', () => {
+      const hosts = topology()
+      hosts['57073'].instances = hosts['57073'].instances.filter(
+        (name: string) => name !== 'CCTPProver',
+      )
+      const config = instances()
+      config.production.AggregatorProver.chains!['57073'].args.members = [
+        '@LayerZeroProver',
+      ]
+
+      expect(topologyProblems(config, hosts)).toEqual([
+        expect.stringMatching(
+          /^CCTPProver: domain table \[.*57073.*\] does not list exactly its lanes \[(?!.*57073)/,
+        ),
+      ])
+    })
+
+    it('fails when a Tron table does not mirror its EVM peer', () => {
+      const config = instances()
+      const table = config.production.HyperProverTron.args
+        .domainConfig as ArgValue[]
+      config.production.HyperProverTron.args.domainConfig = table.slice(1)
+
+      expect(topologyProblems(config, topology())).toEqual([
+        expect.stringMatching(
+          /^HyperProverTron: domain table \[.*\] does not mirror HyperProver's without Tron/,
+        ),
+      ])
+    })
   })
 })
