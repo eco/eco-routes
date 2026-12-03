@@ -34,7 +34,6 @@
           { "domain": 143, "chainId": 143 },
           { "domain": 480, "chainId": 480 },
           { "domain": 999, "chainId": 999 },
-          { "domain": 2020, "chainId": 2020 },
           { "domain": 5042, "chainId": 5042 },
           { "domain": 8453, "chainId": 8453 },
           { "domain": 9745, "chainId": 9745 },
@@ -121,7 +120,6 @@
           { "domain": 143, "chainId": 143 },
           { "domain": 480, "chainId": 480 },
           { "domain": 999, "chainId": 999 },
-          { "domain": 2020, "chainId": 2020 },
           { "domain": 5042, "chainId": 5042 },
           { "domain": 8453, "chainId": 8453 },
           { "domain": 9745, "chainId": 9745 },
@@ -192,9 +190,11 @@
             { "domain": 6, "chainId": 8453 },
             { "domain": 7, "chainId": 137 },
             { "domain": 10, "chainId": 130 },
+            { "domain": 13, "chainId": 146 },
             { "domain": 14, "chainId": 480 },
             { "domain": 15, "chainId": 143 },
             { "domain": 19, "chainId": 999 },
+            { "domain": 21, "chainId": 57073 },
             { "domain": 26, "chainId": 5042 },
             { "domain": 33, "chainId": 9745 }
           ]
@@ -232,36 +232,36 @@
     "AggregatorProver": {
       "contract": "contracts/prover/AggregatorProver.sol:AggregatorProver",
       "args": {
-        "members": ["@HyperProver", "@LayerZeroProver", "@CCTPProver"]
+        "members": ["@CCTPProver", "@HyperProver", "@LayerZeroProver"]
       },
       "chains": {
         "1": {
           "args": {
             "members": [
+              "@CCTPProver",
               "@HyperProver",
-              "@LayerZeroProver",
               "@CCIPProver",
-              "@CCTPProver"
+              "@LayerZeroProver"
             ]
           }
         },
         "56": { "args": { "members": ["@LayerZeroProver"] } },
-        "146": { "args": { "members": ["@LayerZeroProver"] } },
-        "2020": { "args": { "members": ["@CCIPProver", "@HyperProver"] } },
+        "146": { "args": { "members": ["@CCTPProver", "@LayerZeroProver"] } },
+        "2020": { "args": { "members": ["@CCIPProver"] } },
         "4663": { "args": { "members": ["@LayerZeroProver"] } },
         "8453": {
           "args": {
             "members": [
+              "@CCTPProver",
               "@HyperProver",
-              "@LayerZeroProver",
               "@CCIPProver",
-              "@CCTPProver"
+              "@LayerZeroProver"
             ]
           }
         },
         "33002": { "args": { "members": ["@LayerZeroProver"] } },
         "42220": { "args": { "members": ["@LayerZeroProver"] } },
-        "57073": { "args": { "members": ["@LayerZeroProver"] } }
+        "57073": { "args": { "members": ["@CCTPProver", "@LayerZeroProver"] } }
       }
     }
   }

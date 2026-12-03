@@ -77,6 +77,7 @@
       "IntentChainer",
       "LocalProver",
       "LayerZeroProver",
+      "CCTPProver",
       "AggregatorProver"
     ]
   },
@@ -111,7 +112,6 @@
       "IntentChainer",
       "LocalProver",
       "CCIPProver",
-      "HyperProver",
       "AggregatorProver"
     ]
   },
@@ -201,6 +201,7 @@
       "IntentChainer",
       "LocalProver",
       "LayerZeroProver",
+      "CCTPProver",
       "AggregatorProver"
     ]
   },
