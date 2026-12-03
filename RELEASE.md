@@ -39,9 +39,10 @@ until the pin points to a new SVM release with fresh program IDs for the
 affected provers. A new version that reuses incompatible IDs still fails.
 
 The workflow reads the finalized mainnet Hyperlane, LayerZero and CCTP peer
-accounts. A missing account is safe to initialize later. An initialized
-account must match the candidate's released peers exactly, regardless of
-order. Incompatible state or an RPC error blocks both dry runs and publish runs.
+accounts. A missing account or a funded system account with no data is still
+uninitialized. An initialized account must match the candidate's released peers
+exactly, regardless of order. Incompatible state or an RPC error blocks both
+dry runs and publish runs.
 
 After both releases exist, deploy both sides. EVM/Tron deploy and verify use
 the released `resolved-instances.json`, not operator-supplied Solana IDs. The

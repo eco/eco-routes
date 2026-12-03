@@ -173,6 +173,10 @@ jobs:
       - name: Check Solana peer compatibility
         if: steps.plan.outputs.version != ''
         run: |
+          if [ ! -f "$RUNNER_TEMP/candidate/dist/svm-program-ids.json" ]; then
+            echo "::error::Set svmVersion in release/instances.json before releasing."
+            exit 1
+          fi
           yarn tsx scripts/release/svm-ready.ts "$RUNNER_TEMP/candidate/dist" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Summarize the release candidate

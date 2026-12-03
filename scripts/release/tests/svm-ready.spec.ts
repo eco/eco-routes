@@ -1,4 +1,4 @@
-import { PublicKey } from '@solana/web3.js'
+import { PublicKey, SystemProgram } from '@solana/web3.js'
 import type { Address } from 'viem'
 import { checkSvmReadiness } from '../svm-ready'
 import type { ReleaseConfig } from '../config'
@@ -82,6 +82,17 @@ it('allows fresh programs and exact immutable peers, even in a different order',
       cctp,
     ]),
   ).resolves.toContain('cctp_prover: initialized with matching peers')
+})
+
+it('allows a funded but uninitialized config PDA', async () => {
+  const funded = account(SystemProgram.programId.toBase58(), '')
+  await expect(
+    checkSvmReadiness(config, chains, programs, async () => [
+      funded,
+      null,
+      null,
+    ]),
+  ).resolves.toContain('hyper_prover: not initialized')
 })
 
 it('rejects a v3.4.0-style initialized whitelist missing Tron', async () => {

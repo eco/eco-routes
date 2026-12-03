@@ -1,4 +1,9 @@
-import { Connection, PublicKey, type AccountInfo } from '@solana/web3.js'
+import {
+  Connection,
+  PublicKey,
+  SystemProgram,
+  type AccountInfo,
+} from '@solana/web3.js'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { pad, type Address } from 'viem'
@@ -69,7 +74,14 @@ export async function checkSvmReadiness(
   }
   return checks.map(({ layout, expected, program }, index) => {
     const account = accounts[index]
-    if (account === null) return `${layout.name}: not initialized`
+    if (
+      account === null ||
+      (!account.executable &&
+        account.data.length === 0 &&
+        account.owner.equals(SystemProgram.programId))
+    ) {
+      return `${layout.name}: not initialized`
+    }
 
     const actual = accountRows(layout, program, account)
     if (
