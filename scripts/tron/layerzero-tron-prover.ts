@@ -171,3 +171,13 @@ export function predictTronCreate2Address(
   ])
   return '0x' + ethers.keccak256(packed).slice(-40)
 }
+
+/**
+ * True when a `getContract` response describes a deployed contract. Tron omits `bytecode`
+ * for contracts created by a factory and returns only `code_hash`, so check either; an
+ * empty address returns `{}`.
+ */
+export function isTronContract(info: unknown): boolean {
+  const c = info as { bytecode?: string; code_hash?: string } | undefined
+  return Boolean(c?.bytecode || c?.code_hash)
+}

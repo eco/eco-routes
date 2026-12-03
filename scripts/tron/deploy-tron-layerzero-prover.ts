@@ -32,6 +32,7 @@ import { ethers } from 'ethers'
 import { TronWeb } from 'tronweb'
 import {
   buildTronLayerZeroProverInitCode,
+  isTronContract,
   predictTronCreate2Address,
   tronDomainConfig,
 } from './layerzero-tron-prover'
@@ -121,19 +122,63 @@ async function main(): Promise<void> {
   console.log(`  salt:        ${salt}`)
   console.log(`  predicted:   ${predicted} (${toBase58(predicted)})`)
 
+  const deployed = await deployOrVerify(tronWeb, {
+    factoryHex20,
+    salt,
+    initCode,
+    predicted,
+    dryRun,
+    expected: { endpoint, whitelist, domains },
+  })
+  if (!deployed) return
+
+  console.log(
+    '\nNext: add this address to eco-routes-deployer config/layerzero.json crossVmProvers:',
+  )
+  console.log(`  "${deployed}"`)
+}
+
+interface Expected {
+  endpoint: string
+  whitelist: string[]
+  domains: { domain: bigint; chainId: bigint }[]
+}
+
+/**
+ * Deploys through the factory, or, when the predicted address is already occupied, only
+ * reads it back. Returns the new address, or undefined when nothing was sent.
+ */
+export async function deployOrVerify(
+  tronWeb: TronWeb,
+  {
+    factoryHex20,
+    salt,
+    initCode,
+    predicted,
+    dryRun,
+    expected,
+  }: {
+    factoryHex20: string
+    salt: string
+    initCode: string
+    predicted: string
+    dryRun: boolean
+    expected: Expected
+  },
+): Promise<string | undefined> {
   const existing = await tronWeb.trx
     .getContract(toBase58(predicted))
     .catch(() => undefined)
-  if ((existing as { bytecode?: string } | undefined)?.bytecode) {
+  if (isTronContract(existing)) {
     console.log(
       '\nA contract already exists at the predicted address; verifying it instead.',
     )
-    await verify(tronWeb, predicted, { endpoint, whitelist, domains })
-    return
+    await verify(tronWeb, predicted, expected)
+    return undefined
   }
   if (dryRun) {
     console.log('\n[dry run] nothing sent.')
-    return
+    return undefined
   }
 
   const built = await tronWeb.transactionBuilder.triggerSmartContract(
@@ -171,12 +216,8 @@ async function main(): Promise<void> {
   if (deployed !== predicted) {
     throw new Error(`Deployed at ${deployed}, but predicted ${predicted}`)
   }
-  await verify(tronWeb, deployed, { endpoint, whitelist, domains })
-
-  console.log(
-    '\nNext: add this address to eco-routes-deployer config/layerzero.json crossVmProvers:',
-  )
-  console.log(`  "${deployed}"`)
+  await verify(tronWeb, deployed, expected)
+  return deployed
 }
 
 /**
@@ -186,11 +227,7 @@ async function main(): Promise<void> {
 async function verify(
   tronWeb: TronWeb,
   prover: string,
-  expected: {
-    endpoint: string
-    whitelist: string[]
-    domains: { domain: bigint; chainId: bigint }[]
-  },
+  expected: Expected,
 ): Promise<void> {
   const call = async (
     target: string,
@@ -259,7 +296,9 @@ async function verify(
   )
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error)
-  process.exitCode = 1
-})
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error)
+    process.exitCode = 1
+  })
+}

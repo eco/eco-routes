@@ -1,8 +1,11 @@
 import { ethers } from 'ethers'
 import * as fs from 'fs'
 import * as path from 'path'
+import { TronWeb } from 'tronweb'
+import { deployOrVerify } from '../deploy-tron-layerzero-prover'
 import {
   buildTronLayerZeroProverInitCode,
+  isTronContract,
   predictTronCreate2Address,
   tronDomainConfig,
 } from '../layerzero-tron-prover'
@@ -189,5 +192,101 @@ describe('predictTronCreate2Address', () => {
       '0x' +
       ethers.keccak256(ethers.concat(['0x41', factory, salt, hash])).slice(-40)
     expect(predictTronCreate2Address(factory, salt, BYTECODE)).toBe(expected)
+  })
+})
+
+describe('isTronContract', () => {
+  it('treats a code_hash-only response (factory-created contract) as deployed', () => {
+    expect(isTronContract({ code_hash: 'ab'.repeat(32) })).toBe(true)
+    expect(isTronContract({ bytecode: '6080' })).toBe(true)
+    expect(isTronContract({})).toBe(false)
+    expect(isTronContract(undefined)).toBe(false)
+  })
+})
+
+describe('deployOrVerify', () => {
+  const coder = ethers.AbiCoder.defaultAbiCoder()
+  const prover = addr(0xabc)
+  const endpoint = addr(0xe9)
+  const expected = {
+    endpoint,
+    whitelist: [ethers.zeroPadValue(EVM_PROVER.toLowerCase(), 32)],
+    domains: EXPECTED_DOMAINS,
+  }
+  const args = {
+    factoryHex20: addr(0xfac),
+    salt: ethers.ZeroHash,
+    initCode: BYTECODE,
+    predicted: prover,
+    dryRun: false,
+    expected,
+  }
+
+  // A Tron node that answers getcontract with `contract` and the read-backs with `expected`.
+  function fakeTronWeb(contract: unknown) {
+    const chainIds = new Map(EXPECTED_DOMAINS.map((d) => [d.domain, d.chainId]))
+    const answer = (signature: string, raw: string): string => {
+      switch (signature) {
+        case 'getWhitelist()':
+          return coder.encode(['bytes32[]'], [expected.whitelist])
+        case 'chainIdByDomain(uint64)': {
+          const [domain] = coder.decode(['uint64'], '0x' + raw)
+          return coder.encode(['uint64'], [chainIds.get(domain)])
+        }
+        case 'ENDPOINT()':
+          return coder.encode(['address'], [endpoint])
+        case 'delegates(address)':
+          return coder.encode(['address'], [prover])
+        default:
+          throw new Error(`unexpected call ${signature}`)
+      }
+    }
+    return {
+      trx: {
+        getContract: jest.fn(async () => contract),
+        sign: jest.fn(),
+        sendRawTransaction: jest.fn(),
+      },
+      transactionBuilder: {
+        triggerSmartContract: jest.fn(async () => {
+          throw new Error('reached the transaction builder')
+        }),
+        triggerConstantContract: jest.fn(
+          async (
+            _target: string,
+            signature: string,
+            options: { rawParameter: string },
+          ) => ({
+            result: { result: true },
+            constant_result: [answer(signature, options.rawParameter).slice(2)],
+          }),
+        ),
+      },
+    }
+  }
+
+  beforeEach(() => jest.spyOn(console, 'log').mockImplementation(() => {}))
+  afterEach(() => jest.restoreAllMocks())
+
+  it('on a rerun against a code_hash-only contract, verifies and builds, signs and sends nothing', async () => {
+    const tronWeb = fakeTronWeb({ code_hash: 'ab'.repeat(32) })
+    await expect(
+      deployOrVerify(tronWeb as unknown as TronWeb, args),
+    ).resolves.toBeUndefined()
+    expect(
+      tronWeb.transactionBuilder.triggerConstantContract,
+    ).toHaveBeenCalled()
+    expect(
+      tronWeb.transactionBuilder.triggerSmartContract,
+    ).not.toHaveBeenCalled()
+    expect(tronWeb.trx.sign).not.toHaveBeenCalled()
+    expect(tronWeb.trx.sendRawTransaction).not.toHaveBeenCalled()
+  })
+
+  it('deploys when the predicted address is empty', async () => {
+    const tronWeb = fakeTronWeb({})
+    await expect(
+      deployOrVerify(tronWeb as unknown as TronWeb, args),
+    ).rejects.toThrow('reached the transaction builder')
   })
 })
