@@ -132,10 +132,9 @@ Operational scripts for the Eco-Routes protocol.
   ```
 
 - `release/` — The release build, run by `.github/workflows/release.yml`.
-  `build.ts` compiles the contracts, writes each contract's version, fixes
-  every address (`derive.ts`) from `release/instances.json` and
-  `release/salts.json` (`config.ts`, `rules.ts`), and writes the release
-  assets into `dist/`. It stamps the working tree, so run it on a clean
+  `build.ts` compiles and versions the contracts, derives their EVM and Tron
+  addresses, and publishes `dist/service-addresses.json` from
+  `release/topology.json`. It stamps the working tree, so run it on a clean
   checkout:
 
   ```bash

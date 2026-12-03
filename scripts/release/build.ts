@@ -19,8 +19,12 @@ import * as path from 'path'
 import { parseArgs } from 'util'
 import { keccak256, type Abi, type Address, type Hex } from 'viem'
 import {
+  argsOn,
   contractName,
+  peerReferences,
+  references,
   sourcePath,
+  TRON_CHAIN_ID,
   type ReleaseConfig,
   type SaltsConfig,
 } from './config'
@@ -30,6 +34,7 @@ import {
   CREATEX,
   DERIVATION_DOMAIN,
   deriveRelease,
+  TRON_CREATE2,
   type AddressesFile,
   type ContractBuild,
 } from './derive'
@@ -60,6 +65,8 @@ const REPOSITORY = 'eco/eco-routes'
 
 const MANIFEST = 'release-manifest.json'
 const CHECKSUMS = 'SHA256SUMS'
+const TOPOLOGY = 'topology.json'
+const SERVICE_ADDRESSES = 'service-addresses.json'
 
 interface Artifact {
   abi: Abi
@@ -85,7 +92,7 @@ interface Manifest {
   toolchain: { solc: string; foundry: string; yarnLockSha256: string | null }
   compiler: typeof COMPILER.settings
   derivation: { domain: string; vanityPrefix: string }
-  factories: { createx: typeof CREATEX }
+  factories: { createx: typeof CREATEX; tronCreate2?: typeof TRON_CREATE2 }
   deployer: string
   contracts: Record<
     string,
@@ -116,6 +123,93 @@ const sha256 = (content: string | Buffer): string =>
   createHash('sha256').update(content).digest('hex')
 
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n'
+
+type Topology = Record<string, string[]>
+
+function readTopology(source: string, config: ReleaseConfig): Topology {
+  const topology: unknown = JSON.parse(source)
+
+  if (!topology || typeof topology !== 'object' || Array.isArray(topology)) {
+    throw new Error(`${TOPOLOGY}: expected a map of chain IDs to instances`)
+  }
+
+  const chains = Object.entries(topology)
+
+  if (chains.length === 0) throw new Error(`${TOPOLOGY}: no chains listed`)
+
+  for (const [chain, names] of chains) {
+    const label = `${TOPOLOGY}: chain ${chain}`
+
+    if (!/^[1-9]\d*$/.test(chain) || !Array.isArray(names) || !names.length) {
+      throw new Error(
+        `${label}: expected a chain ID and a nonempty instance list`,
+      )
+    }
+
+    const members = new Set<string>()
+
+    for (const name of names) {
+      if (
+        typeof name !== 'string' ||
+        !Object.prototype.hasOwnProperty.call(config.production, name)
+      ) {
+        throw new Error(`${label}: unknown instance ${String(name)}`)
+      }
+
+      if (Boolean(config.production[name].tvm) !== (chain === TRON_CHAIN_ID)) {
+        throw new Error(`${label}: ${name} targets the wrong VM`)
+      }
+      if (members.has(name))
+        throw new Error(`${label}: duplicate instance ${name}`)
+      members.add(name)
+    }
+
+    for (const name of members) {
+      const instance = config.production[name]
+      const args = argsOn(instance, chain)
+      const missing = [...references(args), ...peerReferences(args)].find(
+        (dependency) =>
+          config.production[dependency].tvm === instance.tvm
+            ? !members.has(dependency)
+            : !chains.some(
+                ([, targets]) =>
+                  Array.isArray(targets) && targets.includes(dependency),
+              ),
+      )
+
+      if (missing) throw new Error(`${label}: ${name} requires ${missing}`)
+    }
+  }
+
+  return topology as Topology
+}
+
+function serviceAddresses(topology: Topology, addresses: AddressesFile) {
+  return {
+    schema: 1,
+    version: addresses.version,
+    chains: Object.fromEntries(
+      Object.entries(topology).map(([chain, names]) => [
+        chain,
+        Object.fromEntries(
+          names.map((name) => {
+            const record = addresses.production[name]
+            return [name, (record.chains[chain] ?? record).address]
+          }),
+        ),
+      ]),
+    ),
+  }
+}
+
+function factories(config: ReleaseConfig): Manifest['factories'] {
+  return {
+    createx: CREATEX,
+    ...(Object.values(config.production).some(({ tvm }) => tvm)
+      ? { tronCreate2: TRON_CREATE2 }
+      : {}),
+  }
+}
 
 function run(
   command: string,
@@ -324,6 +418,11 @@ export function verifyDist(outDir: string, prefix?: string): void {
 
   const addresses: AddressesFile = JSON.parse(read('addresses.json'))
   const config: ReleaseConfig = JSON.parse(read('instances.json'))
+  if (
+    JSON.stringify(manifest.factories) !== JSON.stringify(factories(config))
+  ) {
+    throw new Error(`${MANIFEST} does not list the release's factories`)
+  }
   const names = Object.values(config.production).map(({ contract }) =>
     contractName(contract),
   )
@@ -337,6 +436,8 @@ export function verifyDist(outDir: string, prefix?: string): void {
       (contract) => `${contractName(contract)}.abi.json`,
     ),
     'salts.json',
+    TOPOLOGY,
+    SERVICE_ADDRESSES,
   ].filter((file) => !files.includes(file))
   if (missing.length > 0) {
     throw new Error(`The release lacks ${missing.join(', ')}`)
@@ -390,6 +491,14 @@ export function verifyDist(outDir: string, prefix?: string): void {
       'addresses.json does not follow from the other release assets',
     )
   }
+
+  const topology = readTopology(read(TOPOLOGY), config)
+
+  if (read(SERVICE_ADDRESSES) !== json(serviceAddresses(topology, addresses))) {
+    throw new Error(
+      `${SERVICE_ADDRESSES} does not follow from the release topology`,
+    )
+  }
 }
 
 /** Stamps the tree, writes release/addresses.json and dist/, returns a summary */
@@ -399,6 +508,7 @@ export function buildRelease(options: BuildOptions): string {
   const inRoot = (...parts: string[]): string => path.join(rootDir, ...parts)
   const instancesFile = fs.readFileSync(inRoot('release', 'instances.json'))
   const saltsFile = fs.readFileSync(inRoot('release', 'salts.json'))
+  const topologyFile = fs.readFileSync(inRoot('release', TOPOLOGY))
   const config: ReleaseConfig = JSON.parse(instancesFile.toString())
   const salts: SaltsConfig = JSON.parse(saltsFile.toString())
 
@@ -406,6 +516,7 @@ export function buildRelease(options: BuildOptions): string {
     throw new Error(`${version} is not a valid x.y.z version`)
   }
   validateConfig(config, salts)
+  const topology = readTopology(topologyFile.toString(), config)
   assertDeployer(options.deployer)
 
   const released = Array.from(
@@ -478,6 +589,8 @@ export function buildRelease(options: BuildOptions): string {
     'addresses.json': json(addresses),
     'instances.json': instancesFile,
     'salts.json': saltsFile,
+    [TOPOLOGY]: topologyFile,
+    [SERVICE_ADDRESSES]: json(serviceAddresses(topology, addresses)),
   }
   for (const contract of released) {
     const name = contractName(contract)
@@ -542,7 +655,7 @@ export function buildRelease(options: BuildOptions): string {
       domain: DERIVATION_DOMAIN,
       vanityPrefix: addresses.vanityPrefix,
     },
-    factories: { createx: CREATEX },
+    factories: factories(config),
     deployer: addresses.deployer,
     contracts: Object.fromEntries(
       released.map((contract) => [
@@ -574,7 +687,17 @@ export function buildRelease(options: BuildOptions): string {
   }
   verifyDist(outDir, options.prefix)
 
-  return summarize(addresses, previous)
+  return [
+    summarize(addresses, previous),
+    '### Topology',
+    '',
+    '| Chain ID | Instances |',
+    '|---|---|',
+    ...Object.entries(topology).map(
+      ([chain, names]) => `| ${chain} | ${names.join(', ')} |`,
+    ),
+    '',
+  ].join('\n')
 }
 
 export function main(argv: string[]): void {

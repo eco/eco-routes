@@ -51,7 +51,8 @@ Set `VERSION` to the version without `v`. Set `WORKFLOW_REF` to the short branch
 | Command                                                                                                   | What it proves                                                                           |
 | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `jq '.contracts \| map_values(.codeVersion)' "$EVIDENCE_DIR/released/release-manifest.json"`              | Each contract's version. A contract whose bytes did not change keeps its earlier version |
-| `jq '.production \| map_values(.address)' "$EVIDENCE_DIR/released/addresses.json"`                        | Each instance's address on every chain                                                   |
+| `jq '.chains' "$EVIDENCE_DIR/released/service-addresses.json"`                                            | Frozen membership and addresses by chain; not proof of deployment                        |
+| `jq '.production \| map_values(.address)' "$EVIDENCE_DIR/released/addresses.json"`                        | Each instance's default address, whether listed for deployment or not                    |
 | `jq '.production \| map_values(.chains \| map_values(.address))' "$EVIDENCE_DIR/released/addresses.json"` | The chains on which an instance has its own address                                      |
 | `jq '.exceptions' "$EVIDENCE_DIR/released/addresses.json"`                                                | Every instance that moved without a code change, with its rule and cause                 |
 | `jq '.previousVersion' "$EVIDENCE_DIR/released/addresses.json"`                                           | The release the moves are measured against                                               |

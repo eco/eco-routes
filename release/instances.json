@@ -24,7 +24,7 @@
       "contract": "contracts/prover/HyperProver.sol:HyperProver",
       "args": {
         "portal": "@Portal",
-        "provers": ["@self", "$solana_hyper_prover"],
+        "provers": ["@self", "$solana_hyper_prover", "@peer:HyperProverTron"],
         "domainConfig": [
           { "domain": 1, "chainId": 1 },
           { "domain": 10, "chainId": 10 },
@@ -33,11 +33,11 @@
           { "domain": 143, "chainId": 143 },
           { "domain": 480, "chainId": 480 },
           { "domain": 999, "chainId": 999 },
-          { "domain": 2020, "chainId": 2020 },
           { "domain": 5042, "chainId": 5042 },
           { "domain": 8453, "chainId": 8453 },
           { "domain": 9745, "chainId": 9745 },
           { "domain": 42161, "chainId": 42161 },
+          { "domain": 728126428, "chainId": 728126428 },
           { "domain": 1399811149, "chainId": 1399811149 }
         ]
       },
@@ -47,22 +47,32 @@
       "contract": "contracts/prover/LayerZeroProver.sol:LayerZeroProver",
       "args": {
         "portal": "@Portal",
-        "provers": ["@self", "$solana_layerzero_prover"],
+        "provers": [
+          "@self",
+          "$solana_layerzero_prover",
+          "@peer:LayerZeroProverTron"
+        ],
         "minGasLimit": 200000,
         "domainConfig": {
           "$withoutOwnChain": [
             { "domain": 30101, "chainId": 1 },
+            { "domain": 30102, "chainId": 56 },
             { "domain": 30111, "chainId": 10 },
             { "domain": 30320, "chainId": 130 },
             { "domain": 30109, "chainId": 137 },
+            { "domain": 30332, "chainId": 146 },
             { "domain": 30390, "chainId": 143 },
             { "domain": 30367, "chainId": 999 },
+            { "domain": 30416, "chainId": 4663 },
             { "domain": 30417, "chainId": 5042 },
             { "domain": 30184, "chainId": 8453 },
             { "domain": 30383, "chainId": 9745 },
             { "domain": 30110, "chainId": 42161 },
+            { "domain": 30125, "chainId": 42220 },
+            { "domain": 30339, "chainId": 57073 },
             { "domain": 30319, "chainId": 480 },
             { "domain": 33002, "chainId": 33002 },
+            { "domain": 30420, "chainId": 728126428 },
             { "domain": 30168, "chainId": 1399811149 }
           ]
         }
@@ -76,9 +86,87 @@
         "_maxLogDataSize": 2048,
         "_solanaPolymerChainId": 2,
         "_solanaChainId": 1399811149,
-        "_proverAddresses": ["@self", "$solana_polymer_prover"]
+        "_proverAddresses": [
+          "@self",
+          "$solana_polymer_prover",
+          "@peer:PolymerProverTron"
+        ]
       },
       "deployArgs": ["_crossL2ProverV2"]
+    },
+    "PortalTron": {
+      "contract": "contracts/PortalTron.sol:PortalTron",
+      "tvm": true,
+      "args": { "nativeErc20": "0x0000000000000000000000000000000000000000" }
+    },
+    "HyperProverTron": {
+      "contract": "contracts/prover/HyperProver.sol:HyperProver",
+      "tvm": true,
+      "args": {
+        "portal": "@PortalTron",
+        "mailbox": "0x6d5bee57a58e282150c236ed8985550492a69788",
+        "provers": ["@HyperProver"],
+        "domainConfig": [
+          { "domain": 1, "chainId": 1 },
+          { "domain": 10, "chainId": 10 },
+          { "domain": 130, "chainId": 130 },
+          { "domain": 137, "chainId": 137 },
+          { "domain": 143, "chainId": 143 },
+          { "domain": 480, "chainId": 480 },
+          { "domain": 999, "chainId": 999 },
+          { "domain": 5042, "chainId": 5042 },
+          { "domain": 8453, "chainId": 8453 },
+          { "domain": 9745, "chainId": 9745 },
+          { "domain": 42161, "chainId": 42161 }
+        ]
+      }
+    },
+    "LayerZeroProverTron": {
+      "contract": "contracts/prover/LayerZeroProver.sol:LayerZeroProver",
+      "tvm": true,
+      "args": {
+        "portal": "@PortalTron",
+        "endpoint": "0x0af59750d5db5460e5d89e268c474d5f7407c061",
+        "delegate": "$deployer",
+        "provers": ["@LayerZeroProver"],
+        "minGasLimit": 200000,
+        "domainConfig": [
+          { "domain": 30101, "chainId": 1 },
+          { "domain": 30111, "chainId": 10 },
+          { "domain": 30102, "chainId": 56 },
+          { "domain": 30320, "chainId": 130 },
+          { "domain": 30109, "chainId": 137 },
+          { "domain": 30390, "chainId": 143 },
+          { "domain": 30332, "chainId": 146 },
+          { "domain": 30319, "chainId": 480 },
+          { "domain": 30367, "chainId": 999 },
+          { "domain": 30416, "chainId": 4663 },
+          { "domain": 30417, "chainId": 5042 },
+          { "domain": 30184, "chainId": 8453 },
+          { "domain": 30383, "chainId": 9745 },
+          { "domain": 33002, "chainId": 33002 },
+          { "domain": 30110, "chainId": 42161 },
+          { "domain": 30125, "chainId": 42220 },
+          { "domain": 30339, "chainId": 57073 }
+        ]
+      }
+    },
+    "PolymerProverTron": {
+      "contract": "contracts/prover/PolymerProver.sol:PolymerProver",
+      "tvm": true,
+      "args": {
+        "_portal": "@PortalTron",
+        "_crossL2ProverV2": "0x8769615eb43fa257d2f0b3956a114dcd84117b64",
+        "_maxLogDataSize": 2048,
+        "_solanaPolymerChainId": 2,
+        "_solanaChainId": 1399811149,
+        "_proverAddresses": ["@PolymerProver"]
+      }
+    },
+    "AggregatorProverTron": {
+      "contract": "contracts/prover/AggregatorProver.sol:AggregatorProver",
+      "tvm": true,
+      "args": { "members": ["@HyperProverTron", "@LayerZeroProverTron"] }
     },
     "CCTPProver": {
       "contract": "contracts/prover/CCTPProver.sol:CCTPProver",
@@ -114,8 +202,7 @@
         "domainConfig": {
           "$withoutOwnChain": [
             { "domain": "5009297550715157269", "chainId": 1 },
-            { "domain": "15971525489660198786", "chainId": 8453 },
-            { "domain": "6916147374840168594", "chainId": 2020 }
+            { "domain": "15971525489660198786", "chainId": 8453 }
           ]
         }
       },
@@ -147,6 +234,9 @@
             ]
           }
         },
+        "56": { "args": { "members": ["@LayerZeroProver"] } },
+        "146": { "args": { "members": ["@LayerZeroProver"] } },
+        "4663": { "args": { "members": ["@LayerZeroProver"] } },
         "8453": {
           "args": {
             "members": [
@@ -157,11 +247,9 @@
             ]
           }
         },
-        "33002": {
-          "args": {
-            "members": ["@LayerZeroProver"]
-          }
-        }
+        "33002": { "args": { "members": ["@LayerZeroProver"] } },
+        "42220": { "args": { "members": ["@LayerZeroProver"] } },
+        "57073": { "args": { "members": ["@LayerZeroProver"] } }
       }
     }
   }

@@ -2,7 +2,9 @@ import { createHash } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import { concat, encodeAbiParameters, keccak256, pad, slice } from 'viem'
 import { buildRelease, verifyDist } from '../build'
+import { entriesOf, type ReleaseConfig, type SaltsConfig } from '../config'
 import type { AddressesFile } from '../derive'
 import { readVersion } from '../versions'
 
@@ -111,9 +113,222 @@ describe('buildRelease', () => {
       'instances.json',
       'release-manifest.json',
       'salts.json',
+      'service-addresses.json',
+      'topology.json',
     ])
     expect(first.summary).toContain('| Portal | 1.0.0 |')
     expect(first.summary).toContain('| new |')
+  })
+
+  it('publishes the released address of each instance only on its configured chains', () => {
+    const { Portal, HyperProver, AggregatorProver } = first.addresses.production
+
+    expect(JSON.parse(dist(firstRoot)['service-addresses.json'])).toEqual({
+      schema: 1,
+      version: '1.0.0',
+      chains: {
+        '1': {
+          Portal: Portal.address,
+          HyperProver: HyperProver.address,
+          AggregatorProver: AggregatorProver.address,
+        },
+        '10': {
+          Portal: Portal.address,
+          HyperProver: HyperProver.address,
+          AggregatorProver: AggregatorProver.chains['10'].address,
+        },
+        '11': { Portal: Portal.address },
+      },
+    })
+  })
+
+  it('moves only a salted HyperProver and its dependent aggregators', () => {
+    const root = checkout()
+    const salts = path.join(root, 'release', 'salts.json')
+    const config = JSON.parse(fs.readFileSync(salts, 'utf8'))
+    config.production.HyperProver.salt++
+    fs.writeFileSync(salts, JSON.stringify(config))
+
+    build(root, '1.0.1', first.addresses)
+    const before = JSON.parse(dist(firstRoot)['service-addresses.json']).chains
+    const after = JSON.parse(dist(root)['service-addresses.json']).chains
+    const changed = Object.entries(after).flatMap(([chain, members]) =>
+      Object.entries(members as Record<string, string>)
+        .filter(([name, address]) => before[chain][name] !== address)
+        .map(([name]) => `${chain}/${name}`)
+        .sort(),
+    )
+
+    expect(changed).toEqual([
+      '1/AggregatorProver',
+      '1/HyperProver',
+      '10/AggregatorProver',
+      '10/HyperProver',
+    ])
+    expect(after['11']).toEqual(before['11'])
+    expect(versions(root)).toEqual(versions(firstRoot))
+  })
+
+  it('pins reciprocal Tron peers and moves only HyperProver targets and their aggregators', () => {
+    const tron = '728126428'
+    const prepareTron = (salt: number, tronSalt: number): string => {
+      const root = checkout()
+      const update = <T>(name: string, change: (data: T) => void): void => {
+        const file = path.join(root, 'release', `${name}.json`)
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+        change(data)
+        fs.writeFileSync(file, JSON.stringify(data))
+      }
+
+      update<ReleaseConfig>('instances', ({ production }) => {
+        const { contract, args } = production.HyperProver
+        production.HyperProverTron = {
+          contract,
+          tvm: true,
+          args: {
+            ...args,
+            portal: '@PortalTron',
+            provers: ['@HyperProver'],
+            mailbox: '$deployer',
+          },
+        }
+        production.PortalTron = { ...production.Portal, tvm: true }
+        production.AggregatorProverTron = {
+          contract: production.AggregatorProver.contract,
+          tvm: true,
+          args: { members: ['@HyperProverTron'] },
+        }
+        args.provers = [...entriesOf(args.provers), '@peer:HyperProverTron']
+      })
+      update<SaltsConfig>('salts', ({ production }) => {
+        production.HyperProver.salt = salt
+        production.HyperProverTron = { salt: tronSalt }
+        production.PortalTron = { salt: 0 }
+        production.AggregatorProverTron = { salt: 0 }
+      })
+      update<Record<string, string[]>>('topology', (topology) => {
+        topology[tron] = [
+          'PortalTron',
+          'HyperProverTron',
+          'AggregatorProverTron',
+        ]
+      })
+
+      return root
+    }
+    const root = prepareTron(0, 0)
+    const before = build(root, '1.0.0').addresses
+    const native = before.production.HyperProverTron
+    const manifest = JSON.parse(dist(root)['release-manifest.json'])
+    const factory = '0xadbad184d33775a855eb40008752a23d5da34db0'
+    expect(manifest.factories.tronCreate2).toEqual({
+      chainId: tron,
+      address: factory,
+      runtimeCodeHash:
+        '0x723c1bf028a0759ebbb4ac80e0b8a20d337f959e0a93e6814b1a547945a37941',
+    })
+
+    expect(native.kind).toBe('tron-create2')
+    expect(native.dependencies.HyperProver).toBe(
+      before.production.HyperProver.address,
+    )
+    expect(before.production.HyperProver.peers?.HyperProverTron).toBe(
+      native.address,
+    )
+    const artifact = JSON.parse(dist(root)['HyperProver.artifact.json'])
+    const args = encodeAbiParameters(
+      [
+        { type: 'address' },
+        { type: 'address' },
+        { type: 'bytes32[]' },
+        {
+          type: 'tuple[]',
+          components: [
+            { type: 'uint64', name: 'domain' },
+            { type: 'uint64', name: 'chainId' },
+          ],
+        },
+      ],
+      [
+        DEPLOYER,
+        before.production.PortalTron.address,
+        [pad(before.production.HyperProver.address)],
+        [{ domain: 1n, chainId: 1n }],
+      ],
+    )
+    const initCodeHash = keccak256(concat([artifact.bytecode.object, args]))
+    expect(native.initCodeHash).toBe(initCodeHash)
+    expect(native.address.toLowerCase()).toBe(
+      slice(
+        keccak256(concat(['0x41', factory, native.salt, initCodeHash])),
+        12,
+      ),
+    )
+
+    for (const [salt, tronSalt] of [
+      [1, 0],
+      [0, 1],
+    ]) {
+      const changedRoot = prepareTron(salt, tronSalt)
+      const after = build(changedRoot, '1.0.1', before).addresses
+      const roster = (root: string): Record<string, Record<string, string>> =>
+        JSON.parse(dist(root)['service-addresses.json']).chains
+      const previous = roster(root)
+      const changed = Object.entries(roster(changedRoot)).flatMap(
+        ([chain, members]) =>
+          Object.entries(members)
+            .filter(([name, address]) => previous[chain][name] !== address)
+            .map(([name]) => `${chain}/${name}`)
+            .sort(),
+      )
+
+      expect(changed).toEqual([
+        '1/AggregatorProver',
+        '1/HyperProver',
+        '10/AggregatorProver',
+        '10/HyperProver',
+        `${tron}/AggregatorProverTron`,
+        `${tron}/HyperProverTron`,
+      ])
+      expect(after.production.HyperProver.peers?.HyperProverTron).toBe(
+        after.production.HyperProverTron.address,
+      )
+    }
+
+    const invalid = prepareTron(0, 0)
+    const file = path.join(invalid, 'release', 'topology.json')
+    const topology = JSON.parse(fs.readFileSync(file, 'utf8'))
+    topology[tron].push('HyperProver')
+    fs.writeFileSync(file, JSON.stringify(topology))
+    expect(() => build(invalid, '1.0.0')).toThrow(
+      'HyperProver targets the wrong VM',
+    )
+
+    const wrongMember = prepareTron(0, 0)
+    const instances = path.join(wrongMember, 'release', 'instances.json')
+    const config: ReleaseConfig = JSON.parse(fs.readFileSync(instances, 'utf8'))
+    config.production.AggregatorProverTron.args.members = ['@HyperProver']
+    fs.writeFileSync(instances, JSON.stringify(config))
+    expect(() => build(wrongMember, '1.0.0')).toThrow(
+      'AggregatorProverTron: @HyperProver is not a reciprocal bridge peer',
+    )
+  })
+
+  it.each([
+    [['Portal', 'Unknown'], 'unknown instance Unknown'],
+    [['Portal', 'AggregatorProver'], 'AggregatorProver requires HyperProver'],
+    [['Portal', 'Portal'], 'duplicate instance Portal'],
+  ])('refuses an invalid chain roster (%j)', (names, message) => {
+    const root = checkout()
+    fs.writeFileSync(
+      path.join(root, 'release', 'topology.json'),
+      JSON.stringify({ '1': names }),
+    )
+
+    expect(() => build(root, '1.0.0')).toThrow(message)
+    expect(readVersion(fs.readFileSync(source(root, 'Portal'), 'utf8'))).toBe(
+      '0.0.0',
+    )
   })
 
   it('records the source commit, the deploy tag and the factory in the manifest', () => {
@@ -255,6 +470,20 @@ describe('buildRelease', () => {
         rewrite<unknown[]>(dir, 'HyperProver.abi.json', (abi) => abi.pop()),
       ),
     ).toThrow('HyperProver.abi.json is not the ABI of its artifact')
+    expect(
+      tampered((dir) =>
+        rewrite<{ chains: Record<string, Record<string, string>> }>(
+          dir,
+          'service-addresses.json',
+          (map) => {
+            map.chains['11'].HyperProver =
+              first.addresses.production.HyperProver.address
+          },
+        ),
+      ),
+    ).toThrow(
+      'service-addresses.json does not follow from the release topology',
+    )
   })
 
   it('notices an address that does not follow from the other assets', () => {
@@ -291,6 +520,12 @@ describe('buildRelease', () => {
     })
     expect(second.addresses.exceptions).toEqual([
       { instance: 'AggregatorProver', rule: 'E1', cause: 'HyperProver moved' },
+      {
+        instance: 'AggregatorProver',
+        chain: '10',
+        rule: 'E1',
+        cause: 'HyperProver moved',
+      },
     ])
     expect(second.summary).toContain('| moved (its code changed) |')
     expect(second.summary).toContain('| moved (E1: HyperProver moved) |')
@@ -300,19 +535,25 @@ describe('buildRelease', () => {
     )
   })
 
-  it('moves nothing for an edit that changes no bytes', () => {
+  it('changes chain membership without moving or restamping a contract', () => {
     const root = checkout()
-    edit(
-      root,
-      'Portal',
-      'contract Portal',
-      '/// @notice The entry point\ncontract Portal',
-    )
-    const second = build(root, '1.1.0', first.addresses)
+    const file = path.join(root, 'release', 'topology.json')
+    const topology = JSON.parse(fs.readFileSync(file, 'utf8'))
+    topology['11'].push('HyperProver')
+    fs.writeFileSync(file, JSON.stringify(topology))
 
+    const second = build(root, '1.1.0', first.addresses)
+    const manifest = (root: string) =>
+      JSON.parse(dist(root)['release-manifest.json'])
     expect(addressesOf(second.addresses)).toEqual(addressesOf(first.addresses))
     expect(versions(root)).toEqual(versions(firstRoot))
     expect(second.addresses.exceptions).toEqual([])
+    expect(
+      JSON.parse(dist(root)['service-addresses.json']).chains['11'].HyperProver,
+    ).toBe(first.addresses.production.HyperProver.address)
+    expect(manifest(root).assets['topology.json']).not.toBe(
+      manifest(firstRoot).assets['topology.json'],
+    )
   })
 
   it('refuses source that already carries a version', () => {

@@ -4,8 +4,8 @@ A release is published by the `Release` workflow
 ([`.github/workflows/release.yml`](.github/workflows/release.yml)), which a
 person starts. Nothing is released on a push to `main`.
 
-A release fixes three things for every contract it contains: its bytecode, its
-version, and its address on every chain. It deploys nothing.
+A release fixes every contract's bytecode, version, address and the chains
+where it belongs. It deploys nothing.
 
 Before the first manual release, complete [one-time setup](#one-time-setup)
 and review the proposed production inputs. Wait for the deployment pipeline
@@ -56,8 +56,9 @@ next version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE` → major).
 
 ## Addresses
 
-Every instance has one address on every chain, starting with `0xEC0`. It is
-fixed by the release, before anything is deployed.
+Each released instance has a default address starting with `0xEC0`; some
+instances override it on one chain. Neither implies deployment there:
+`service-addresses.json` lists only the contracts intended for each chain.
 
 An instance keeps its address when none of these changed:
 
@@ -79,7 +80,7 @@ except in three cases, which the run summary and `addresses.json` list under
 | E2  | A release argument changed     | An aggregator's members changed                   |
 | E3  | Its salt was raised            | A deployed prover needs another Solana program id |
 
-Addresses come from [CreateX](https://github.com/pcaversaccio/createx)
+EVM addresses come from [CreateX](https://github.com/pcaversaccio/createx)
 (`0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed`), called by the deployer:
 
 - `create2` for an instance whose constructor input is the same on every
@@ -88,13 +89,28 @@ Addresses come from [CreateX](https://github.com/pcaversaccio/createx)
   address. CreateX does not derive this address from the code, so the release
   does: the salt commits to the contract's bytes.
 
+On Tron mainnet, `tron-create2` uses the pinned `Create2Factory_Tron`
+and TVM's `0x41` prefix. All constructor inputs are fixed by the release.
+No CREATE3 or `@self`: TVM CREATE uses the deploying transaction ID, and
+TVM CREATE2 hashes the full init code. The manifest identifies the factory
+and its runtime code hash. The address map uses 20-byte `0x` hex on both VMs.
+
+Tron Hyperlane, LayerZero and Polymer trust their matching EVM prover.
+The EVM CREATE3 address first commits to the Tron peer's inputs, excluding
+the EVM address being derived. The Tron CREATE2 address then commits to the
+actual EVM peer. The EVM constructor uses that resolved Tron address from
+the same release. A change to either side moves the pair.
+
+Only listed instances have frozen addresses. The `Executor` and `VaultTron`
+created inside `PortalTron` have transaction-specific addresses and must be
+verified after deployment.
+
 The salt contains a counter. The build takes the lowest counter whose address
 starts with `0xEC0`, so anyone can recompute it.
 
 ## Changing what a release contains
 
-Both files are read at release time. A change to either takes effect in the
-next release.
+The release reads all three files. Changes take effect in the next release.
 
 ### `release/instances.json`
 
@@ -102,6 +118,7 @@ next release.
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `interfaces`                       | Interfaces whose ABI is published for integrators                                                                        |
 | `production.<Instance>.contract`   | `<source path>:<contract name>`                                                                                          |
+| `production.<Instance>.tvm`        | `true` for a native Tron-mainnet instance                                                                                |
 | `production.<Instance>.args`       | Constructor arguments fixed by the release, by parameter name                                                            |
 | `production.<Instance>.deployArgs` | Constructor parameters that a deployment supplies per chain, such as a bridge endpoint. They are not part of the address |
 | `production.<Instance>.chains`     | Arguments that replace `args` entries on one chain                                                                       |
@@ -112,6 +129,8 @@ In an argument:
 | Written                         | Means                                                                                                              |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `@Name`                         | The address of another instance                                                                                    |
+| `@peer:Name`                    | The reciprocal Tron peer address, resolved by the release                                                          |
+| `$deployer`                     | On Tron, the public release deployer; not a dispatch input                                                         |
 | `@self`                         | The instance's own address                                                                                         |
 | `$name`                         | A value only a deployment knows, such as a Solana program id                                                       |
 | `{ "$withoutOwnChain": [...] }` | The list without the entry whose `chainId` is the chain deployed to. A strict domain table lists every other chain |
@@ -123,6 +142,22 @@ Every instance is listed with its number, including those at 0. Raising a
 number gives that instance a new address on every chain in the next release.
 A number is never lowered.
 
+### `release/topology.json`
+
+Lists the released instance names for each chain ID. If an aggregator is
+listed, the chain must also list the provers in its effective member list.
+Adding or removing a target needs a new release, but does not itself move
+an address. RPC, confirmation and fee settings are still deployment inputs.
+
+The release publishes `service-addresses.json` with the resolved addresses,
+including chain overrides. Services can stage config from that file, but
+should activate it only after deployment verifies the targets they use.
+
+Raising `HyperProver`'s salt moves its EVM addresses, its reciprocal Tron
+peer, and every aggregator that uses it. No unrelated address moves. An
+upgrade deploys only the new targets; a missing unchanged contract needs
+a separate repair rather than a write during the upgrade.
+
 ### One chain only
 
 `AggregatorProver`, `IntentChainer` and `LocalProver` may differ on one chain:
@@ -130,22 +165,22 @@ through a number under `chains` in `release/salts.json`, or through arguments
 under `chains` in `release/instances.json`. `addresses.json` then lists that
 chain separately.
 
-Every other contract must have one address everywhere, and the build refuses a
-per-chain entry for it. A bridge prover whitelists its own address as its peer
-on the other chains, and every prover is bound to the Portal. To fix one of
-those on one chain, raise its salt: it moves on every chain.
+Other EVM instances have one address across the EVM chains that list them.
+Tron uses separate instance names with native addresses. A prover is bound
+to its chain's Portal; a salt raise moves it where the release lists it.
 
 ## What gets published
 
-| Asset                                 | Content                                                                                                                            |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `release-manifest.json`               | Version, released commit, deploy tag, toolchain, compiler settings, deployer, factory, and the hash of every other asset           |
-| `addresses.json`                      | Every instance's address, salt, version and the inputs of its address; `exceptions`                                                |
-| `<Contract>.artifact.json`            | ABI, creation and runtime bytecode, immutable references, storage layout                                                           |
-| `<Contract>.abi.json`                 | ABI alone. Also published for the interfaces listed in `release/instances.json`                                                    |
-| `<Contract>.standard-json-input.json` | The compiler input an explorer needs to verify the contract. The build compiles it with solc alone and requires the released bytes |
-| `instances.json`, `salts.json`        | The two files as released                                                                                                          |
-| `SHA256SUMS`                          | The hash of every other asset                                                                                                      |
+| Asset                                           | Content                                                                                                                            |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `release-manifest.json`                         | Version, released commit, deploy tag, toolchain, compiler settings, deployer, factory, and the hash of every other asset           |
+| `addresses.json`                                | Every instance's address, salt, version and the inputs of its address; `exceptions`                                                |
+| `service-addresses.json`                        | Version and address by chain ID and instance name, restricted to the released topology                                             |
+| `<Contract>.artifact.json`                      | ABI, creation and runtime bytecode, immutable references, storage layout                                                           |
+| `<Contract>.abi.json`                           | ABI alone. Also published for the interfaces listed in `release/instances.json`                                                    |
+| `<Contract>.standard-json-input.json`           | The compiler input an explorer needs to verify the contract. The build compiles it with solc alone and requires the released bytes |
+| `instances.json`, `salts.json`, `topology.json` | The three release inputs as published                                                                                              |
+| `SHA256SUMS`                                    | The hash of every other asset                                                                                                      |
 
 Only the contracts named in `release/instances.json` are published.
 
@@ -273,5 +308,5 @@ A repository administrator sets these once:
   reach it. A new-generation destination prover must therefore never be able
   to message an old-generation source prover: prover whitelists are wired
   generation to generation, never across. In a release this follows from the
-  address rules: a new Portal moves every prover, and each prover whitelists
-  only its own address and its Solana peer.
+  address rules: a new Portal moves its provers, and reciprocal EVM/Tron
+  whitelists are fixed together in the same release.

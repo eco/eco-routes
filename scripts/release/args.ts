@@ -2,8 +2,9 @@
  * Turns constructor arguments as written in release/instances.json into ABI
  * values.
  *
- * - `@Name` is the address of another instance, `@self` this instance's own.
- * - `$name` is an input that only the deployment knows (a Solana program id).
+ * - `@Name` is another instance's address, `@self` this instance's own.
+ * - `@peer:Name` resolves a reciprocal Tron peer from the released addresses.
+ * - `$name` is a deployment input; native `$deployer` is fixed at release.
  * - `{ "$withoutOwnChain": [...] }` is a list without the entry of the chain
  *   deployed to.
  * - Everything else is a literal. A number above 2^53 is written as a string:
@@ -21,6 +22,7 @@ import {
 import {
   entriesOf,
   integer,
+  PEER,
   SELF,
   WITHOUT_OWN_CHAIN,
   type Args,
@@ -111,7 +113,11 @@ function coerce(
   }
   if (typeof value === 'string' && value.startsWith('@')) {
     const address =
-      value === SELF ? context.self : context.addresses[value.slice(1)]
+      value === SELF
+        ? context.self
+        : context.addresses[
+            value.slice(value.startsWith(PEER) ? PEER.length : 1)
+          ]
     return addressAs(parameter, address, value)
   }
   if (typeof value === 'string' && value.startsWith('$')) {

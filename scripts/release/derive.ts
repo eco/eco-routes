@@ -26,7 +26,9 @@ import {
   chainsOf,
   instanceOrder,
   isChainInvariant,
+  peerReferences,
   references,
+  TRON_CHAIN_ID,
   type ReleaseConfig,
   type SaltsConfig,
 } from './config'
@@ -47,6 +49,16 @@ export const CREATEX = {
     '0xbd8a7ea8cfca7b4e5f5041d7d4b17bc317c5ce42cfbc42066a00cf26b43eb53f',
 } as const
 
+/** Tron mainnet's existing Create2Factory_Tron. */
+export const TRON_CREATE2 = {
+  chainId: TRON_CHAIN_ID,
+  address: '0xadbad184d33775a855eb40008752a23d5da34db0',
+  runtimeCodeHash:
+    '0x723c1bf028a0759ebbb4ac80e0b8a20d337f959e0a93e6814b1a547945a37941',
+} as const
+
+const TRON_DERIVATION_DOMAIN = 'eco-routes/tron-instance/v1'
+
 /** keccak256 of the proxy that CreateX's deployCreate3 creates first */
 const CREATE3_PROXY_INIT_CODE_HASH =
   '0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f'
@@ -56,7 +68,7 @@ const CREATE3_PROXY_INIT_CODE_HASH =
  * chain. create3: the address is independent of the init code, for instances
  * whose constructor input differs by chain.
  */
-export type Kind = 'create2' | 'create3'
+export type Kind = 'create2' | 'create3' | 'tron-create2'
 
 /** One contract as built for this release */
 export interface ContractBuild {
@@ -74,17 +86,19 @@ export interface InstanceRecord {
   codeVersion: string
   kind: Kind
   address: Address
-  /** The salt passed to CreateX */
+  /** The salt passed to the factory */
   salt: Hex
   /** The lowest counter whose address has the vanity prefix */
   grindCounter: number
   identity: Hex
   placeholderCodeHash: Hex
   creationCodeHash: Hex
-  /** create2 only: creation code and constructor arguments */
+  /** CREATE2 only: hash of creation code and constructor arguments */
   initCodeHash?: Hex
   releaseArgsHash: Hex
   dependencies: Record<string, Address>
+  /** Reciprocal Tron peers, filled after both sides have addresses */
+  peers?: Record<string, Address>
   /** The instance's number in release/salts.json */
   saltNumber: number
   /** Its number for this chain, 0 for the address of every other chain */
@@ -196,14 +210,53 @@ function grind(
   identity: Hex,
   prefix: string,
   addressFor: (guarded: Hex) => Address,
+  tvm: boolean,
 ): Pick<InstanceRecord, 'address' | 'salt' | 'grindCounter'> {
   for (let grindCounter = 0; ; grindCounter++) {
     const salt = createxSalt(deployer, identity, grindCounter)
-    const address = addressFor(guardedSalt(deployer, salt))
+    const guarded = guardedSalt(deployer, salt)
+    const address = addressFor(guarded)
     if (address.slice(2).toLowerCase().startsWith(prefix)) {
-      return { address, salt, grindCounter }
+      return {
+        address,
+        salt: tvm ? guarded : salt,
+        grindCounter,
+      }
     }
   }
+}
+
+// Commit to the Tron init code inputs without the EVM address being derived.
+function tronPeerCommitment(
+  input: DeriveInput,
+  name: string,
+  counterpart: string,
+): Hex {
+  const instance = input.config.production[name]
+  if (!instance.tvm) {
+    throw new Error(
+      `${counterpart}: Tron peer depends on unrelated EVM instance ${name}`,
+    )
+  }
+  return keccak256(
+    stringToHex(
+      canonical({
+        domain: TRON_DERIVATION_DOMAIN,
+        factory: TRON_CREATE2,
+        name,
+        instance,
+        creationCodeHash: keccak256(
+          input.contracts[instance.contract].creationCode,
+        ),
+        salt: input.salts.production[name].salt,
+        dependencies: references(instance.args)
+          .filter((dependency) => dependency !== counterpart)
+          .map((dependency) =>
+            tronPeerCommitment(input, dependency, counterpart),
+          ),
+      }),
+    ),
+  )
 }
 
 /** One instance on one chain, or on every chain without an entry of its own */
@@ -215,6 +268,7 @@ function deriveRecord(
 ): InstanceRecord {
   const { config, salts } = input
   const instance = config.production[name]
+  const tvm = instance.tvm === true
   const build = input.contracts[instance.contract]
   if (!build) throw new Error(`${name}: ${instance.contract} was not built`)
 
@@ -236,8 +290,22 @@ function deriveRecord(
   const dependencies = Object.fromEntries(
     references(args).map((dependency) => [dependency, addresses[dependency]]),
   )
+  const peerNames = peerReferences(args)
   const releaseArgsHash = keccak256(
-    stringToHex(canonical({ contract: instance.contract, args, deployArgs })),
+    stringToHex(
+      canonical({
+        contract: instance.contract,
+        args,
+        deployArgs,
+        ...(peerNames.length
+          ? {
+              peerCommitments: peerNames.map((peer) =>
+                tronPeerCommitment(input, peer, name),
+              ),
+            }
+          : {}),
+      }),
+    ),
   )
   const saltNumber = salts.production[name].salt
   const chainSaltNumber =
@@ -259,11 +327,11 @@ function deriveRecord(
         { type: 'uint256' },
       ],
       [
-        DERIVATION_DOMAIN,
+        tvm ? TRON_DERIVATION_DOMAIN : DERIVATION_DOMAIN,
         ENVIRONMENT,
         name,
         input.deployer,
-        CREATEX.address,
+        tvm ? TRON_CREATE2.address : CREATEX.address,
         prefix,
         // The released bytes, version included. A contract that returns to
         // earlier code gets a new version, so with only the placeholder bytes
@@ -277,25 +345,57 @@ function deriveRecord(
     ),
   )
 
-  const kind: Kind = isChainInvariant(instance, args) ? 'create2' : 'create3'
+  const kind: Kind = tvm
+    ? 'tron-create2'
+    : isChainInvariant(instance, args)
+      ? 'create2'
+      : 'create3'
   const encode = (self?: Address): Hex => {
     try {
       // A create3 instance is checked with what the release knows: the
       // deployment's own parameters are left out and its inputs are zero
       const known = inputs.filter((parameter) => (parameter.name ?? '') in args)
-      return encodeArgs(known, args, { addresses, self })
+      return encodeArgs(known, args, {
+        addresses: peerNames.length
+          ? {
+              ...addresses,
+              ...Object.fromEntries(
+                peerNames.map((peer) => [peer, zeroAddress]),
+              ),
+            }
+          : addresses,
+        self,
+        ...(tvm
+          ? {
+              inputs: { deployer: input.deployer },
+              chainId: Number(TRON_CHAIN_ID),
+            }
+          : {}),
+      })
     } catch (error) {
       throw new Error(`${name}: ${(error as Error).message}`)
     }
   }
   const initCodeHash =
-    kind === 'create2'
+    kind !== 'create3'
       ? keccak256(concat([build.creationCode, encode()]))
       : undefined
-  const ground = grind(input.deployer, identity, prefix, (guarded) =>
-    initCodeHash
-      ? create2Address(guarded, initCodeHash)
-      : create3Address(guarded),
+  const ground = grind(
+    input.deployer,
+    identity,
+    prefix,
+    (guarded) => {
+      if (!initCodeHash) return create3Address(guarded)
+
+      return tvm
+        ? addressOf(
+            keccak256(
+              concat(['0x41', TRON_CREATE2.address, guarded, initCodeHash]),
+            ),
+          )
+        : create2Address(guarded, initCodeHash)
+    },
+    tvm,
   )
   if (kind === 'create3') encode(ground.address)
 
@@ -342,11 +442,14 @@ function exceptionsOf(
   if (now.identity === before.identity) return []
   if (now.creationCodeHash !== before.creationCodeHash) return []
 
-  const moved = Object.keys(now.dependencies).filter(
-    (dependency) =>
-      before.dependencies[dependency] !== undefined &&
-      before.dependencies[dependency] !== now.dependencies[dependency],
-  )
+  const beforeDependencies = { ...before.dependencies, ...before.peers }
+  const moved = Object.entries({ ...now.dependencies, ...now.peers })
+    .filter(
+      ([name, address]) =>
+        beforeDependencies[name] !== undefined &&
+        beforeDependencies[name] !== address,
+    )
+    .map(([name]) => name)
   const causes: [ReleaseException['rule'], string | false][] = [
     ['E1', moved.length > 0 && `${moved.join(', ')} moved`],
     [
@@ -448,6 +551,19 @@ export function deriveRelease(input: DeriveInput): AddressesFile {
       )
     addresses[name] = record.address
     derived[name] = { ...record, chains: Object.fromEntries(chains) }
+  }
+  for (const [name, record] of Object.entries(derived)) {
+    for (const [chain, variant] of [
+      [undefined, record] as const,
+      ...Object.entries(record.chains),
+    ]) {
+      const peers = peerReferences(argsOn(config.production[name], chain))
+      if (peers.length) {
+        variant.peers = Object.fromEntries(
+          peers.map((peer) => [peer, addresses[peer]]),
+        )
+      }
+    }
   }
   const production = Object.fromEntries(
     Object.keys(config.production).map((name) => [name, derived[name]]),

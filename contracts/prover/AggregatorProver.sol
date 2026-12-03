@@ -120,11 +120,8 @@ contract AggregatorProver is IProver, ERC165, Whitelist {
             // challengeIntentProof outright, since solc's extcodesize check on
             // a void high-level call lands in THIS frame, outside the catch.
             //
-            // Checking once at construction is sound because code cannot
-            // disappear afterwards: post-EIP-6780 SELFDESTRUCT only clears code
-            // when it runs in the same transaction that created the contract,
-            // and no chain this aggregator targets predates Cancun. There is no
-            // AggregatorProverTron variant; TRON deploys via scripts/tron.
+            // Target chains must preserve code after the creation transaction
+            // (EIP-6780 on EVM, getAllowTvmSelfdestructRestriction on Tron).
             //
             // Consequence, deliberately accepted: on a chain where a member is
             // not live yet, deployment REVERTS rather than silently deploying a

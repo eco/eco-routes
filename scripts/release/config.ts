@@ -1,5 +1,5 @@
 /**
- * The two source-controlled inputs of a release:
+ * The release inputs that define instances and their salts:
  *
  * - release/instances.json: which contracts a release contains and the
  *   constructor arguments that are fixed at release time.
@@ -16,6 +16,8 @@ export type Args = Record<string, ArgValue>
 export interface InstanceConfig {
   /** `<source path>:<contract name>` */
   contract: string
+  /** Uses native CREATE2 on Tron mainnet, not CreateX */
+  tvm?: true
   /** Constructor arguments fixed by the release, by parameter name */
   args: Args
   /** Constructor parameters that the deployment supplies for each chain */
@@ -38,6 +40,8 @@ export interface SaltsConfig {
 
 /** A reference to this instance's own address */
 export const SELF = '@self'
+export const TRON_CHAIN_ID = '728126428'
+export const PEER = '@peer:'
 
 /**
  * Contracts that may have another address on one chain. No contract on
@@ -123,9 +127,23 @@ function strings(value: ArgValue): string[] {
 /** The other instances whose addresses these arguments use, sorted */
 export function references(args: Args): string[] {
   const names = strings(args)
-    .filter((value) => value.startsWith('@') && value !== SELF)
+    .filter(
+      (value) =>
+        value.startsWith('@') && value !== SELF && !value.startsWith(PEER),
+    )
     .map((value) => value.slice(1))
   return Array.from(new Set(names)).sort()
+}
+
+/** Tron peers that depend on the EVM address, resolved after both addresses are derived */
+export function peerReferences(args: Args): string[] {
+  return Array.from(
+    new Set(
+      strings(args)
+        .filter((value) => value.startsWith(PEER))
+        .map((value) => value.slice(PEER.length)),
+    ),
+  ).sort()
 }
 
 /** The deployment inputs (`$name`) these arguments use, sorted */
@@ -149,6 +167,7 @@ export function isChainInvariant(
   return (
     (instance.deployArgs ?? []).length === 0 &&
     deployInputs(args).length === 0 &&
+    peerReferences(args).length === 0 &&
     !strings(args).some(
       (value) => value === SELF || value === WITHOUT_OWN_CHAIN,
     )
@@ -218,7 +237,9 @@ function instanceProblems(
   instance: InstanceConfig,
 ): string[] {
   const problems: string[] = []
-  const perChain = PER_CHAIN_CONTRACTS.includes(contractName(instance.contract))
+  const perChain =
+    !instance.tvm &&
+    PER_CHAIN_CONTRACTS.includes(contractName(instance.contract))
   const deployArgs = instance.deployArgs ?? []
 
   if (!/^[A-Za-z]\w*$/.test(name)) {
@@ -232,6 +253,20 @@ function instanceProblems(
   }
   for (const parameter of deployArgs.filter((arg) => arg in instance.args)) {
     problems.push(`${name}: ${parameter} is in both args and deployArgs`)
+  }
+  if (instance.tvm !== undefined && instance.tvm !== true) {
+    problems.push(`${name}: tvm must be true or omitted`)
+  }
+  if (
+    instance.tvm &&
+    (instance.chains ||
+      deployArgs.length ||
+      deployInputs(instance.args).some((key) => key !== 'deployer') ||
+      strings(instance.args).includes(SELF))
+  ) {
+    problems.push(
+      `${name}: Tron CREATE2 needs all arguments at release; it cannot use @self`,
+    )
   }
   if (instance.chains && !perChain) {
     problems.push(
@@ -264,6 +299,28 @@ function instanceProblems(
       problems.push(
         `${name}: @${dependency} can have another address on one chain, so no instance may refer to it`,
       )
+    } else if (
+      target.tvm !== instance.tvm &&
+      (!instance.tvm ||
+        target.contract !== instance.contract ||
+        !peerReferences(target.args).includes(name))
+    ) {
+      problems.push(`${name}: @${dependency} is not a reciprocal bridge peer`)
+    }
+  }
+  for (const chain of [undefined, ...chains]) {
+    for (const peer of peerReferences(argsOn(instance, chain))) {
+      const target = config.production[peer]
+      if (
+        instance.tvm ||
+        !target?.tvm ||
+        target.contract !== instance.contract ||
+        !references(target.args).includes(name)
+      ) {
+        problems.push(
+          `${name}: ${PEER}${peer} must be a reciprocal Tron instance of the same contract`,
+        )
+      }
     }
   }
   return problems
@@ -274,7 +331,9 @@ function saltProblems(
   instance: InstanceConfig,
   entry: SaltsConfig['production'][string] | undefined,
 ): string[] {
-  const perChain = PER_CHAIN_CONTRACTS.includes(contractName(instance.contract))
+  const perChain =
+    !instance.tvm &&
+    PER_CHAIN_CONTRACTS.includes(contractName(instance.contract))
   if (!entry) return [`${name}: no entry in release/salts.json`]
 
   const problems: string[] = []

@@ -3,6 +3,6 @@
   "production": {
     "Portal": { "salt": 0 },
     "HyperProver": { "salt": 0 },
-    "AggregatorProver": { "salt": 0, "chains": {} }
+    "AggregatorProver": { "salt": 0, "chains": { "10": 1 } }
   }
 }

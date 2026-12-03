@@ -175,9 +175,9 @@ A successful run ends its summary with `Every asset of v<version> and the source
 
 The local commands are in `RELEASE.md` under "Reproducing a release". The local build stamps the working tree. `RELEASE.md` gives the command that undoes it. Run a local build only when the user asked for it and the working tree holds no other work.
 
-## Change release parameters and salts
+## Change release parameters, salts, or topology
 
-Both files are read at release time. A change to either takes effect in the next release. The field reference is in `RELEASE.md` under "Changing what a release contains".
+The next release picks up changes to any of the three source files. See [the field reference](../../RELEASE.md#changing-what-a-release-contains).
 
 Rules:
 
@@ -190,6 +190,9 @@ Rules:
 - The workflow uses the public repository variable `DEPLOYER_ADDRESS`. Changing it moves every address. Only deployment uses the private key, and its signer must match the manifest.
 - `release/salts.json` lists every instance in `release/instances.json` with its number, including those at 0. It lists no other instance.
 - Raising a number gives that instance a new address on every chain in the next release.
+- `release/topology.json` fixes membership by chain. The release publishes `service-addresses.json` for services and deployment. Use it as intended topology, not as evidence of live code.
+- A prover salt raise moves its address and the addresses of aggregators that use it, not other instances or aggregators on chains that omit it.
+- Tron uses the pinned TVM CREATE2 factory and release-fixed constructor arguments. `@peer:Name` records a reciprocal TVM peer; a salt raise on either side moves the pair. Do not send Tron through EVM CreateX or pass a different native constructor argument.
 - A number is never lowered. The build fails on a lower number.
 
 Which contracts may differ on one chain:
