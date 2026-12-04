@@ -6,6 +6,7 @@ module.exports = {
     '**/scripts/release/tests/**/*.spec.ts',
     '**/scripts/tron/tests/**/*.spec.ts',
     '**/scripts/cctp/tests/**/*.spec.ts',
+    '**/scripts/deployer/tests/**/*.spec.ts',
   ],
   transform: {
     '^.+\\.tsx?$': ['ts-jest', {}],

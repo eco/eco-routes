@@ -8,8 +8,8 @@ A release fixes every contract's bytecode, version, address and the chains
 where it belongs. It deploys nothing.
 
 Before the first manual release, complete [one-time setup](#one-time-setup)
-and review the proposed production inputs. Wait for the deployment pipeline
-to land; this workflow does not change the live deployment configuration.
+and review the proposed production inputs. A release changes no live
+deployment: the `Deploy` workflow deploys a published release.
 
 ## How to release
 
@@ -66,12 +66,14 @@ It repeats this read-only check after approval. An unreadable account or a
 runtime mismatch blocks publication; a confirmed empty address may take the
 new commitment.
 
-After both releases exist, deploy both sides. EVM/Tron deploy and verify use
-the released `resolved-instances.json`, not operator-supplied Solana IDs. The
-separate SVM deploy pipeline change will take `evm_version`, verify that
-EVM/Tron release, and require its `svm.version` and `svm.programIdsSha256`
-to match the SVM release being deployed before taking peers from
-`service-addresses.json`. Verify both sides before enabling routes.
+After both releases exist, deploy both sides. EVM/Tron deployment
+([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), see
+[`skills/routes-evm-deploy`](skills/routes-evm-deploy/SKILL.md)) uses the
+released `resolved-instances.json`, not operator-supplied Solana IDs. The SVM
+deploy workflow takes `evm_version`, verifies that EVM/Tron release, and
+requires its `svm.version` and `svm.programIdsSha256` to match the SVM release
+being deployed before taking peers from the manifest's `svm.readiness`
+entries. Verify both sides before enabling routes.
 
 PR titles must follow the conventional-commit format (enforced by
 `.github/workflows/pr-title-check.yml`): the squash-merge commits decide the

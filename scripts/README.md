@@ -2,10 +2,17 @@
 
 Operational scripts for the Eco-Routes protocol.
 
+Production deployments go only through the `Deploy` workflow
+(`.github/workflows/deploy.yml`), which runs `deployer/` from a release's
+`deploy/v<version>` tag. The Foundry deploy scripts below (`Deploy.s.sol`,
+`DeployCCIPProver.s.sol`, `DeployGatewayERC20Factory.s.sol` and their shell
+wrappers) are for local and test networks. They are not the production path:
+what they deploy does not land at a release's addresses.
+
 ## Directory Structure
 
-- `Deploy.s.sol` — Main Foundry deployment script for the Portal and provers.
-  Run from the repo root:
+- `Deploy.s.sol` — Foundry deployment script for the Portal and provers, for
+  local and test networks. Run from the repo root:
 
   ```bash
   forge script scripts/Deploy.s.sol --broadcast --rpc-url $RPC_URL
@@ -144,6 +151,13 @@ Operational scripts for the Eco-Routes protocol.
 
   The hosted Release workflow checks live Solana peer compatibility before
   accepting a candidate. The `3.4.0` pin is for previews only.
+
+- `deployer/` — The production deployer, run by `.github/workflows/deploy.yml`
+  and `verify.yml` as `yarn -s deployer <check|plan|apply|verify|inventory>`.
+  It deploys a published release at its addresses to the chains in
+  `deployments/chains.json`, after a fork replay of every deployment and an
+  approved plan hash. Every command prints redacted output only. See
+  [`skills/routes-evm-deploy`](../skills/routes-evm-deploy/SKILL.md).
 
 - `tron/` — TRON deployment and E2E scripts (in active development).
 

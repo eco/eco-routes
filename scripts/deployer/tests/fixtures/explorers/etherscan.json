@@ -1,0 +1,108 @@
+{
+  "source": "Etherscan API V2 docs: api-reference/endpoint/{getsourcecode,verifysourcecode,checkverifystatus}, contract-verification/verify-with-api, contract-verification/common-verification-errors, common-error-messages, api changelog 2026-12-02 (agent_help); https://docs.etherscan.io/llms-full.txt",
+  "sourceNotVerified": {
+    "status": 200,
+    "body": {
+      "status": "1",
+      "message": "OK",
+      "result": [
+        {
+          "SourceCode": "",
+          "ABI": "Contract source code not verified",
+          "ContractName": "",
+          "CompilerVersion": ""
+        }
+      ]
+    }
+  },
+  "sourceVerified": {
+    "status": 200,
+    "body": {
+      "status": "1",
+      "message": "OK",
+      "result": [
+        {
+          "SourceCode": "{{\"language\":\"Solidity\",\"sources\":{\"contracts/Executor.sol\":{\"content\":\"contract Executor {}\"}},\"settings\":{\"optimizer\":{\"enabled\":true,\"runs\":1000000},\"viaIR\":true,\"evmVersion\":\"paris\",\"metadata\":{\"bytecodeHash\":\"none\",\"appendCBOR\":false}}}}",
+          "ABI": "[]",
+          "ContractName": "Executor",
+          "CompilerVersion": "v0.8.27+commit.40a35a09",
+          "CompilerType": "solc",
+          "OptimizationUsed": "1",
+          "Runs": "1000000",
+          "ConstructorArguments": "0000000000000000000000001111111111111111111111111111111111111111",
+          "EVMVersion": "paris",
+          "Library": "",
+          "ContractFileName": "contracts/Executor.sol",
+          "LicenseType": "MIT",
+          "Proxy": "0",
+          "Implementation": "",
+          "SwarmSource": "",
+          "SimilarMatch": ""
+        }
+      ]
+    }
+  },
+  "submitAccepted": {
+    "status": 200,
+    "body": {
+      "status": "1",
+      "message": "OK",
+      "result": "a7lpxkm9kpcpicx7daftmjifrfhiuhf5vqqnawhkfhzfrcpnxj"
+    }
+  },
+  "submitNotVerified": {
+    "status": 200,
+    "body": {
+      "status": "0",
+      "message": "NOTOK",
+      "result": "Contract source code not verified"
+    }
+  },
+  "submitNotIndexed": {
+    "status": 200,
+    "body": {
+      "status": "0",
+      "message": "NOTOK",
+      "result": "Unable to locate ContractCode at 0x5bb6dc1a0b5a1e4ffc1c3c7b5c2a0b0d7d0e0e0f"
+    }
+  },
+  "statusPending": {
+    "status": 200,
+    "body": { "status": "0", "message": "NOTOK", "result": "Pending in queue" }
+  },
+  "statusPass": {
+    "status": 200,
+    "body": { "status": "1", "message": "OK", "result": "Pass - Verified" }
+  },
+  "statusMismatch": {
+    "status": 200,
+    "body": {
+      "status": "0",
+      "message": "NOTOK",
+      "result": "Fail - Unable to verify. Compiled contract deployment bytecode does NOT match the transaction deployment bytecode."
+    }
+  },
+  "rateLimited": {
+    "status": 200,
+    "body": {
+      "status": "0",
+      "message": "NOTOK",
+      "result": "Max rate limit reached, please use API Key for higher rate limit"
+    }
+  },
+  "invalidKey": {
+    "status": 200,
+    "body": {
+      "status": "0",
+      "message": "NOTOK",
+      "result": "Invalid API Key (#err2)",
+      "agent_help": {
+        "code": "API_KEY_INVALID",
+        "message": "The API key provided is not valid. Check or get your key at https://docs.etherscan.io/set-up-your-api-key.md. AI agents using MCP can connect without a key: https://mcp-keyless.etherscan.io/mcp (rate limited, no PRO tools).",
+        "get_key": "https://docs.etherscan.io/set-up-your-api-key.md",
+        "keyless_mcp": "https://mcp-keyless.etherscan.io/mcp",
+        "docs": "https://docs.etherscan.io/build-with-ai/mcp.md"
+      }
+    }
+  }
+}

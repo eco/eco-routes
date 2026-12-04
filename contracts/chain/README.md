@@ -259,28 +259,16 @@ build/deployment if it executes chain(), not merely when it is a recipient. A So
 destination requires no new EVM chainer or Portal deployment for this derivation feature.
 Verify source-chain precompile compatibility before enabling Solana items elsewhere.
 
-Use the existing rollout script: `./scripts/deployIntentChainers.sh` is a dry run;
-add `--broadcast` to deploy. Its default is the 15-chain V4 fleet above. `CHAIN_IDS`
-overrides the selection, and `RPC_<chain id>` overrides an endpoint. The script checks
-chain identity, CREATE3 availability, precompiles, existing runtime and consistent
-address prediction before broadcasting. It verifies runtime again afterward and
-skips an existing deployment only when its bytecode matches exactly.
+The manual V4/V5 rollout script has been retired. `main` no longer builds the V5 bytes,
+so a deployment from it would put different code at the V5 address. New `IntentChainer`
+deployments are release instances: the release fixes their address, and the deploy
+workflow (`.github/workflows/deploy.yml`) deploys them. To add a chain, add it to the
+release topology and `deployments/chains.json`; see
+[skills/routes-evm-deploy](../../skills/routes-evm-deploy/SKILL.md).
 
-The script derives the CREATE3 salt from `SALT` and the version, `INTENT_CHAINER_V5`, so
-it cannot overwrite or reuse the V4 address. The root `SALT` of the V5 deployment was
-not recorded. To put V5 at the same address on another chain, set `CHAINER_CREATE3_SALT`
-to the manifest's `create3Salt` instead of `SALT`, with the same deployer key
-(`0xF78F...`); the value is then used as the CREATE3 salt as is. Run the dry run first and
-check that it predicts `0xF20505bC...` before adding `--broadcast`. Every chain in the
-default fleet now has V5 (Arc since 2026-11-30). Zero (33002) has V5 as well, deployed
-on 2026-11-30 after its EIP-2470 SingletonFactory and CREATE3 deployer had been created
-(see the manifest). It is not in the default fleet; select it with `CHAIN_IDS=33002`.
-
-HyperEVM uses `--gas-estimate-multiplier 105`: V4 was simulated below 2.9M gas,
-whereas Foundry's default 130% padding exceeds the observed 3M small-block limit.
-Revalidate this headroom when changing the implementation. No big-block account-mode
-change is needed for V4. Cross-chain deployment is not atomic; reconcile receipts
-after a failure, then rerun to skip already-verified deployments.
+HyperEVM's observed small-block gas limit is 3M. V4 was simulated below 2.9M gas, so
+Foundry's default 130% padding exceeded the limit and the rollout used a 105% gas
+multiplier. Revalidate this headroom when changing the implementation.
 
 ## Validation
 

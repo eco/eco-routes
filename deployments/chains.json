@@ -1,0 +1,676 @@
+{
+  "schema": 1,
+  "production": {
+    "1": {
+      "name": "Ethereum",
+      "genesisHash": "0xd4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "eth-mainnet"
+      },
+      "confirmations": 32,
+      "receiptTimeoutSeconds": 600,
+      "gas": {
+        "maxFeePerGasGwei": 30,
+        "maxPriorityFeePerGasGwei": 1,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://eth.blockscout.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCIPProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "10": {
+      "name": "Optimism",
+      "genesisHash": "0x7ca38a1916c42007829c55e69d3e9a73265554b586a499015373241b8a3fa48b",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "opt-mainnet"
+      },
+      "confirmations": 20,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 5,
+        "maxPriorityFeePerGasGwei": 0.01,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://explorer.optimism.io",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "56": {
+      "name": "BSC",
+      "genesisHash": "0x0d21840abff46b96c84b2ac9e10e4f5cdaeb5693cb665db62a2f3b02d2d57b5b",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "bnb-mainnet"
+      },
+      "confirmations": 20,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 1,
+        "maxPriorityFeePerGasGwei": 0.1,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "LayerZeroProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "130": {
+      "name": "Unichain",
+      "genesisHash": "0x3425162ddf41a0a1f0106d67b71828c9a9577e6ddeb94e4f33d2cde1fdc3befe",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "unichain-mainnet"
+      },
+      "confirmations": 20,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 5,
+        "maxPriorityFeePerGasGwei": 0.01,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://unichain.blockscout.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "137": {
+      "name": "Polygon",
+      "genesisHash": "0xa9c28ce2141b56c474f1dc504bee9b01eb1bd7d1a507580d5519d4437a97de1b",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "polygon-mainnet"
+      },
+      "confirmations": 512,
+      "receiptTimeoutSeconds": 600,
+      "gas": {
+        "maxFeePerGasGwei": 1000,
+        "maxPriorityFeePerGasGwei": 30,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://polygon.blockscout.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "143": {
+      "name": "Monad",
+      "genesisHash": "0x0c47353304f22b1c15706367d739b850cda80b5c87bbc335014fef3d88deaac9",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "monad-mainnet"
+      },
+      "confirmations": 4,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 500,
+        "maxPriorityFeePerGasGwei": 2,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "146": {
+      "name": "Sonic",
+      "genesisHash": "0x411c75a1b1c2f2f458bcf243e7743d114e0117a4233cc13d91e7efc8fe8b0f3b",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "sonic-mainnet"
+      },
+      "confirmations": 20,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 300,
+        "maxPriorityFeePerGasGwei": 5,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "480": {
+      "name": "World Chain",
+      "genesisHash": "0x70d316d2e0973b62332ba2e9768dd7854298d7ffe77f0409ffdb8d859f2d3fa3",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "worldchain-mainnet"
+      },
+      "confirmations": 20,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 5,
+        "maxPriorityFeePerGasGwei": 0.01,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://worldchain-mainnet.explorer.alchemy.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "999": {
+      "name": "HyperEVM",
+      "genesisHash": "0xd8fcc13b6a195b88b7b2da3722ff6cad767b13a8c1e9ffb1c73aa9d216d895f0",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "hyperliquid-mainnet"
+      },
+      "confirmations": 5,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 10,
+        "maxPriorityFeePerGasGwei": 0.1,
+        "limitMultiplierPercent": 105
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "2020": {
+      "name": "Ronin",
+      "genesisHash": "0x6e675ee97607f4e695188786c3c1853fb1562f1c075629eb5dbcff269422a1a4",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "ronin-mainnet"
+      },
+      "confirmations": 5,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 100,
+        "maxPriorityFeePerGasGwei": 1,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://explorer.roninchain.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "CCIPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "4663": {
+      "name": "Robinhood",
+      "genesisHash": "0xaad15f3d702aaea00caf3e9bb56395efe9127bc3b31b24921abf1eee3409305c",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "robinhood-mainnet"
+      },
+      "confirmations": 5,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 5,
+        "maxPriorityFeePerGasGwei": 0.01,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://robinhoodchain.blockscout.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "LayerZeroProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "5042": {
+      "name": "Arc",
+      "genesisHash": "0x09944e07412986bb417fd0006c89ffb71ee523d68ce2017ec2dabc944c42edad",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "arc-mainnet"
+      },
+      "confirmations": 5,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 200,
+        "maxPriorityFeePerGasGwei": 5,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://explorer.arc.io",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "8453": {
+      "name": "Base",
+      "genesisHash": "0xf712aa9241cc24369b143cf6dce85f0902a9731e70d66818a3a5845b296c73dd",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "base-mainnet"
+      },
+      "confirmations": 10,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 5,
+        "maxPriorityFeePerGasGwei": 0.01,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://base.blockscout.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCIPProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "9745": {
+      "name": "Plasma",
+      "genesisHash": "0x0d0ccca452bdb244100115e37de64ca640a255585d5a94df5610052a6dada558",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "plasma-mainnet"
+      },
+      "confirmations": 10,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 5,
+        "maxPriorityFeePerGasGwei": 0.01,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "33002": {
+      "name": "Zero",
+      "genesisHash": "0xd6156febaf48fa02d7d95e698744c35f270ef93cce67b4b5976a63db372c03f1",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "zerointerop-mainnet"
+      },
+      "confirmations": 5,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 1,
+        "maxPriorityFeePerGasGwei": 0.001,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "LayerZeroProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "42161": {
+      "name": "Arbitrum",
+      "genesisHash": "0x7ee576b35482195fc49205cec9af72ce14f003b9ae69f6ba0faef4514be8b442",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "arb-mainnet"
+      },
+      "confirmations": 20,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 5,
+        "maxPriorityFeePerGasGwei": 0.01,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://arbitrum.blockscout.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "HyperProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "42220": {
+      "name": "Celo",
+      "genesisHash": "0x19ea3339d3c8cda97235bc8293240d5b9dadcdfbb5d4b0b90ee731cac1bd11c3",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "celo-mainnet"
+      },
+      "confirmations": 5,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 1000,
+        "maxPriorityFeePerGasGwei": 5,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "etherscan",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://celo.blockscout.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "LayerZeroProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "57073": {
+      "name": "Ink",
+      "genesisHash": "0x23a2658170ba70d014ba0d0d2709f8fbfe2fa660cd868c5f282f991eecbe38ee",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "ink-mainnet"
+      },
+      "confirmations": 20,
+      "receiptTimeoutSeconds": 300,
+      "gas": {
+        "maxFeePerGasGwei": 5,
+        "maxPriorityFeePerGasGwei": 0.01,
+        "limitMultiplierPercent": 130
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": true
+        },
+        {
+          "type": "blockscout",
+          "url": "https://explorer.inkonchain.com",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "Portal": {},
+        "IntentChainer": {},
+        "LocalProver": {},
+        "LayerZeroProver": {},
+        "CCTPProver": {},
+        "AggregatorProver": {}
+      }
+    },
+    "728126428": {
+      "name": "Tron",
+      "genesisHash": "0x00000000000000001ebf88508a03865c71d452e25f4d51194196a1d22b6653dc",
+      "rpc": {
+        "provider": "alchemy",
+        "network": "tron-mainnet"
+      },
+      "confirmations": 19,
+      "receiptTimeoutSeconds": 300,
+      "tron": {
+        "feeLimitSun": 5000000000
+      },
+      "explorers": [
+        {
+          "type": "sourcify",
+          "required": false
+        }
+      ],
+      "contracts": {
+        "PortalTron": {},
+        "LocalProverTron": {},
+        "HyperProverTron": {},
+        "LayerZeroProverTron": {},
+        "AggregatorProverTron": {}
+      }
+    }
+  }
+}

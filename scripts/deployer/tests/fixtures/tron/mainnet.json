@@ -1,0 +1,458 @@
+{
+  "source": "api.trongrid.io (Tron mainnet), recorded 2026-12-04",
+  "getblockbynum": {
+    "blockID": "00000000000000001ebf88508a03865c71d452e25f4d51194196a1d22b6653dc",
+    "block_header": {
+      "raw_data": {
+        "txTrieRoot": "8ef446bf3f395af929c218014f6101ec86576c5f61b2ae3236bf3a2ab5e2fecd",
+        "parentHash": "e58f33f9baf9305dc6f82b9f1934ea8f0ade2defb951258d50167028c780351f",
+        "witness_address": "41206e65772073797374656d206d75737420616c6c6f77206578697374696e672073797374656d7320746f206265206c696e6b656420746f67657468657220776974686f757420726571756972696e6720616e792063656e7472616c20636f6e74726f6c206f7220636f6f7264696e6174696f6e"
+      }
+    },
+    "transactions": [
+      {
+        "raw_data": {
+          "contract": [
+            {
+              "parameter": {
+                "value": {
+                  "owner_address": "3078303030303030303030303030303030303030303030",
+                  "to_address": "4171b0af54e0a1182a5e0947d6a64f3b22740ef318",
+                  "amount": 99000000000000000
+                },
+                "type_url": "type.googleapis.com/protocol.TransferContract"
+              },
+              "type": "TransferContract"
+            }
+          ]
+        },
+        "raw_data_hex": "5a6f0801126b0a2d747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e5472616e73666572436f6e7472616374123a0a17307830303030303030303030303030303030303030303012154171b0af54e0a1182a5e0947d6a64f3b22740ef3181880808ec69bffedaf01",
+        "txID": "788b4d0ca432b3d07f895dffe80429bf58398d0e86222460b07f9db38e238803"
+      },
+      {
+        "raw_data": {
+          "contract": [
+            {
+              "parameter": {
+                "value": {
+                  "owner_address": "3078303030303030303030303030303030303030303030",
+                  "to_address": "41ef1bd15b5b657f69611b053a6f4fcd7268a50858"
+                },
+                "type_url": "type.googleapis.com/protocol.TransferContract"
+              },
+              "type": "TransferContract"
+            }
+          ]
+        },
+        "raw_data_hex": "5a65080112610a2d747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e5472616e73666572436f6e747261637412300a173078303030303030303030303030303030303030303030121541ef1bd15b5b657f69611b053a6f4fcd7268a50858",
+        "txID": "dfb4a633165cb85963ec1edfb4c9283644a3e136b77c063f4ba2e39307863a75"
+      },
+      {
+        "raw_data": {
+          "contract": [
+            {
+              "parameter": {
+                "value": {
+                  "owner_address": "3078303030303030303030303030303030303030303030",
+                  "to_address": "4177944d19c052b73ee2286823aa83f8138cb7032f",
+                  "amount": -9223372036854775808
+                },
+                "type_url": "type.googleapis.com/protocol.TransferContract"
+              },
+              "type": "TransferContract"
+            }
+          ]
+        },
+        "raw_data_hex": "5a700801126c0a2d747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e5472616e73666572436f6e7472616374123b0a17307830303030303030303030303030303030303030303012154177944d19c052b73ee2286823aa83f8138cb7032f1880808080808080808001",
+        "txID": "25b18a55f86afb10e7aca38d0073d04c80397c6636069193953fdefaea0b8369"
+      }
+    ]
+  },
+  "getchainparameters": {
+    "chainParameter": [
+      {
+        "key": "getMaintenanceTimeInterval",
+        "value": 21600000
+      },
+      {
+        "key": "getAccountUpgradeCost",
+        "value": 9999000000
+      },
+      {
+        "key": "getCreateAccountFee",
+        "value": 100000
+      },
+      {
+        "key": "getTransactionFee",
+        "value": 1000
+      },
+      {
+        "key": "getAssetIssueFee",
+        "value": 1024000000
+      },
+      {
+        "key": "getWitnessPayPerBlock",
+        "value": 8000000
+      },
+      {
+        "key": "getWitnessStandbyAllowance",
+        "value": 115200000000
+      },
+      {
+        "key": "getCreateNewAccountFeeInSystemContract",
+        "value": 1000000
+      },
+      {
+        "key": "getCreateNewAccountBandwidthRate",
+        "value": 1
+      },
+      {
+        "key": "getAllowCreationOfContracts",
+        "value": 1
+      },
+      {
+        "key": "getRemoveThePowerOfTheGr",
+        "value": -1
+      },
+      {
+        "key": "getEnergyFee",
+        "value": 100
+      },
+      {
+        "key": "getExchangeCreateFee",
+        "value": 1024000000
+      },
+      {
+        "key": "getMaxCpuTimeOfOneTx",
+        "value": 80
+      },
+      {
+        "key": "getAllowUpdateAccountName"
+      },
+      {
+        "key": "getAllowSameTokenName",
+        "value": 1
+      },
+      {
+        "key": "getAllowDelegateResource",
+        "value": 1
+      },
+      {
+        "key": "getTotalEnergyLimit",
+        "value": 180000000000
+      },
+      {
+        "key": "getAllowTvmTransferTrc10",
+        "value": 1
+      },
+      {
+        "key": "getTotalEnergyCurrentLimit",
+        "value": 180000000000
+      },
+      {
+        "key": "getAllowMultiSign",
+        "value": 1
+      },
+      {
+        "key": "getAllowAdaptiveEnergy"
+      },
+      {
+        "key": "getTotalEnergyTargetLimit",
+        "value": 12500000
+      },
+      {
+        "key": "getTotalEnergyAverageUsage"
+      },
+      {
+        "key": "getUpdateAccountPermissionFee",
+        "value": 100000000
+      },
+      {
+        "key": "getMultiSignFee",
+        "value": 1000000
+      },
+      {
+        "key": "getAllowAccountStateRoot"
+      },
+      {
+        "key": "getAllowProtoFilterNum"
+      },
+      {
+        "key": "getAllowTvmConstantinople",
+        "value": 1
+      },
+      {
+        "key": "getAllowTvmSolidity059",
+        "value": 1
+      },
+      {
+        "key": "getAllowTvmIstanbul",
+        "value": 1
+      },
+      {
+        "key": "getAllowShieldedTRC20Transaction",
+        "value": 1
+      },
+      {
+        "key": "getForbidTransferToContract"
+      },
+      {
+        "key": "getAdaptiveResourceLimitTargetRatio",
+        "value": 10
+      },
+      {
+        "key": "getAdaptiveResourceLimitMultiplier",
+        "value": 1000
+      },
+      {
+        "key": "getChangeDelegation",
+        "value": 1
+      },
+      {
+        "key": "getWitness127PayPerBlock",
+        "value": 128000000
+      },
+      {
+        "key": "getAllowMarketTransaction"
+      },
+      {
+        "key": "getMarketSellFee"
+      },
+      {
+        "key": "getMarketCancelFee"
+      },
+      {
+        "key": "getAllowPBFT"
+      },
+      {
+        "key": "getAllowTransactionFeePool"
+      },
+      {
+        "key": "getMaxFeeLimit",
+        "value": 15000000000
+      },
+      {
+        "key": "getAllowOptimizeBlackHole",
+        "value": 1
+      },
+      {
+        "key": "getAllowNewResourceModel"
+      },
+      {
+        "key": "getAllowTvmFreeze"
+      },
+      {
+        "key": "getAllowTvmVote",
+        "value": 1
+      },
+      {
+        "key": "getAllowTvmLondon",
+        "value": 1
+      },
+      {
+        "key": "getAllowTvmCompatibleEvm"
+      },
+      {
+        "key": "getAllowAccountAssetOptimization"
+      },
+      {
+        "key": "getFreeNetLimit",
+        "value": 600
+      },
+      {
+        "key": "getTotalNetLimit",
+        "value": 43200000000
+      },
+      {
+        "key": "getAllowHigherLimitForMaxCpuTimeOfOneTx",
+        "value": 1
+      },
+      {
+        "key": "getAllowAssetOptimization",
+        "value": 1
+      },
+      {
+        "key": "getAllowNewReward",
+        "value": 1
+      },
+      {
+        "key": "getMemoFee",
+        "value": 1000000
+      },
+      {
+        "key": "getAllowDelegateOptimization",
+        "value": 1
+      },
+      {
+        "key": "getUnfreezeDelayDays",
+        "value": 14
+      },
+      {
+        "key": "getAllowOptimizedReturnValueOfChainId",
+        "value": 1
+      },
+      {
+        "key": "getAllowDynamicEnergy",
+        "value": 1
+      },
+      {
+        "key": "getDynamicEnergyThreshold",
+        "value": 5000000000
+      },
+      {
+        "key": "getDynamicEnergyIncreaseFactor",
+        "value": 2000
+      },
+      {
+        "key": "getDynamicEnergyMaxFactor",
+        "value": 34000
+      },
+      {
+        "key": "getAllowTvmShangHai",
+        "value": 1
+      },
+      {
+        "key": "getAllowCancelAllUnfreezeV2",
+        "value": 1
+      },
+      {
+        "key": "getMaxDelegateLockPeriod",
+        "value": 864000
+      },
+      {
+        "key": "getAllowOldRewardOpt",
+        "value": 1
+      },
+      {
+        "key": "getAllowEnergyAdjustment",
+        "value": 1
+      },
+      {
+        "key": "getMaxCreateAccountTxSize",
+        "value": 1000
+      },
+      {
+        "key": "getAllowStrictMath",
+        "value": 1
+      },
+      {
+        "key": "getConsensusLogicOptimization",
+        "value": 1
+      },
+      {
+        "key": "getAllowTvmCancun",
+        "value": 1
+      },
+      {
+        "key": "getAllowTvmBlob",
+        "value": 1
+      },
+      {
+        "key": "getAllowTvmSelfdestructRestriction",
+        "value": 1
+      },
+      {
+        "key": "getProposalExpireTime",
+        "value": 259200000
+      },
+      {
+        "key": "getAllowTvmOsaka",
+        "value": 1
+      },
+      {
+        "key": "getAllowTvmPrague",
+        "value": 1
+      },
+      {
+        "key": "getAllowHardenResourceCalculation"
+      },
+      {
+        "key": "getAllowHardenExchangeCalculation"
+      },
+      {
+        "key": "getAllowOptimizeTvmStorage"
+      },
+      {
+        "key": "getAllowOptimizeTvmStorageKey",
+        "value": 1
+      }
+    ]
+  },
+  "getcontractinfo": {
+    "41adbad184d33775a855eb40008752a23d5da34db0": {
+      "smart_contract": {
+        "origin_address": "41ffe05fc55f42a9ae9eb97731c1ca1e0aa9030fde",
+        "contract_address": "41adbad184d33775a855eb40008752a23d5da34db0",
+        "abi": {
+          "entrys": [
+            {
+              "name": "computeAddress",
+              "inputs": [
+                {
+                  "name": "bytecodeHash",
+                  "type": "bytes32"
+                },
+                {
+                  "name": "salt",
+                  "type": "bytes32"
+                }
+              ],
+              "outputs": [
+                {
+                  "type": "address"
+                }
+              ],
+              "type": "Function",
+              "stateMutability": "View"
+            },
+            {
+              "name": "deploy",
+              "inputs": [
+                {
+                  "name": "bytecode",
+                  "type": "bytes"
+                },
+                {
+                  "name": "salt",
+                  "type": "bytes32"
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "addr",
+                  "type": "address"
+                }
+              ],
+              "type": "Function",
+              "stateMutability": "Nonpayable"
+            },
+            {
+              "name": "Deployed",
+              "inputs": [
+                {
+                  "indexed": true,
+                  "name": "addr",
+                  "type": "address"
+                },
+                {
+                  "indexed": true,
+                  "name": "salt",
+                  "type": "bytes32"
+                }
+              ],
+              "type": "Event"
+            }
+          ]
+        },
+        "bytecode": "60808060405234601557610358908161001b8239f35b600080fdfe6080604052600436101561001257600080fd5b60003560e01c8063481286e61461003757634af63f021461003257600080fd5b610195565b346100d95760407ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100d9576004356024357f410000000000000000000000000000000000000000000000000000000000000060a0523060601b60a15260b55260d55260556080526100ac607561010d565b60805160a02060405173ffffffffffffffffffffffffffffffffffffffff909116815280602081015b0390f35b600080fd5b7f4e487b7100000000000000000000000000000000000000000000000000000000600052604160045260246000fd5b601f7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09101166080016080811067ffffffffffffffff82111761014f57604052565b6100de565b90601f7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0910116810190811067ffffffffffffffff82111761014f57604052565b346100d95760407ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100d95760043567ffffffffffffffff81116100d957366023820112156100d95780600401359067ffffffffffffffff821161014f5760405161022b60207fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0601f8601160182610154565b82815236602484840101116100d95760006020846100d595602461025b9601838601378301015260243590610282565b60405173ffffffffffffffffffffffffffffffffffffffff90911681529081906020820190565b908092916020815191016000f59173ffffffffffffffffffffffffffffffffffffffff831680156102d4577f94bfd9af14ef450884c8a7ddb5734e2e1e14e70a1c84f0801cc5a29e34d26428600080a3565b60846040517f08c379a000000000000000000000000000000000000000000000000000000000815260206004820152602160248201527f43726561746532466163746f72793a206465706c6f796d656e74206661696c6560448201527f64000000000000000000000000000000000000000000000000000000000000006064820152fd",
+        "consume_user_resource_percent": 100,
+        "origin_energy_limit": 10000000,
+        "code_hash": "723c1bf028a0759ebbb4ac80e0b8a20d337f959e0a93e6814b1a547945a37941"
+      },
+      "runtimecode": "6080604052600436101561001257600080fd5b60003560e01c8063481286e61461003757634af63f021461003257600080fd5b610195565b346100d95760407ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100d9576004356024357f410000000000000000000000000000000000000000000000000000000000000060a0523060601b60a15260b55260d55260556080526100ac607561010d565b60805160a02060405173ffffffffffffffffffffffffffffffffffffffff909116815280602081015b0390f35b600080fd5b7f4e487b7100000000000000000000000000000000000000000000000000000000600052604160045260246000fd5b601f7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09101166080016080811067ffffffffffffffff82111761014f57604052565b6100de565b90601f7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0910116810190811067ffffffffffffffff82111761014f57604052565b346100d95760407ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100d95760043567ffffffffffffffff81116100d957366023820112156100d95780600401359067ffffffffffffffff821161014f5760405161022b60207fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0601f8601160182610154565b82815236602484840101116100d95760006020846100d595602461025b9601838601378301015260243590610282565b60405173ffffffffffffffffffffffffffffffffffffffff90911681529081906020820190565b908092916020815191016000f59173ffffffffffffffffffffffffffffffffffffffff831680156102d4577f94bfd9af14ef450884c8a7ddb5734e2e1e14e70a1c84f0801cc5a29e34d26428600080a3565b60846040517f08c379a000000000000000000000000000000000000000000000000000000000815260206004820152602160248201527f43726561746532466163746f72793a206465706c6f796d656e74206661696c6560448201527f64000000000000000000000000000000000000000000000000000000000000006064820152fd",
+      "contract_state": {
+        "update_cycle": 10364
+      }
+    }
+  }
+}
