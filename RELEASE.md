@@ -54,15 +54,17 @@ through Alchemy, using the existing `ALCHEMY_API_KEY` secret. The approved job
 checks the exact SVM bytes against the reviewed manifest. Those bytes stay in
 the workflow candidate as build evidence, outside the EVM release assets.
 Uninitialized accounts pass. Initialized peers must match the candidate
-exactly, regardless of order. An RPC failure blocks the run; HTTP 429 gets at
-most two retries. An already-published retry verifies its tags and assets
-without calling Solana RPC or writing remote state. Address Impact and
-Reproduce release do not call chain RPC or use this API key.
+exactly, regardless of order. An RPC failure blocks the run; HTTP 429 and
+5xx responses get at most two retries. An already-published retry verifies its
+tags and assets without calling Solana RPC or writing remote state. Address
+Impact and Reproduce release do not call chain RPC or use this API key.
 
-The Release workflow also checks the runtime code hashes of occupied EVM
-addresses that do not yet have pin commitments. It repeats that read-only
-check after approval. An unreadable account or a runtime mismatch blocks
-publication; a confirmed empty address may take the new commitment.
+The Release workflow reads runtime bytecode with block-pinned `eth_getCode`
+for EVM addresses without pin commitments. It hashes non-empty bytecode locally
+with Keccak-256 and compares it with the candidate's expected runtime hash.
+It repeats this read-only check after approval. An unreadable account or a
+runtime mismatch blocks publication; a confirmed empty address may take the
+new commitment.
 
 After both releases exist, deploy both sides. EVM/Tron deploy and verify use
 the released `resolved-instances.json`, not operator-supplied Solana IDs. The
@@ -167,7 +169,99 @@ starts with `0xEC0`, so anyone can recompute it.
 
 ## Changing what a release contains
 
-The release reads all three files. Changes take effect in the next release.
+Edit the source-controlled inputs below. Changes take effect in the next release.
+Run the [local Address Impact preview](#preview-address-impact-locally) after
+each recipe.
+
+### Add a supported prover to an aggregator
+
+1. Add or reuse a `release/instances.json` entry for a
+   [supported bridge prover](scripts/release/rules.ts). Set its constructor
+   arguments, peer references and any explicit domain mappings. Add a
+   `release/salts.json` entry with `salt: 0` for a new instance.
+2. Add the instance to each intended host in `release/topology.json`. Supply
+   any required constructor pins and update the prover's domain tables on
+   both sides of any reciprocal lane.
+3. Update each affected aggregator's `members`, using its per-chain `args`
+   override where needed. List exactly the host's supported bridge prover
+   instances, as `@Name` references. Do not list the local prover.
+
+### Add a chain
+
+1. Add its chain ID, display name and intended instance names in
+   `release/topology.json`. List the local prover separately from the
+   aggregator. Set or override the aggregator's `members` to match that host.
+2. Supply all hosted constructor inputs in `release/protocol-pins.json` or
+   `release/layerzero-policy.json` as applicable. For LayerZero, review the
+   host and both directions of every new lane before release.
+3. Update affected bridge domain tables in `release/instances.json`,
+   including reciprocal peers. Check address moves on existing hosts too:
+   a new constructor pin can move a shared instance across all its hosts.
+
+### Retire an instance
+
+1. Remove it from the intended hosts in `release/topology.json`. Remove
+   obsolete aggregator members, peer references, domain entries and pins.
+   Remove the aggregator from a host if no bridge members remain.
+2. If the instance should no longer ship, remove its definition and salt
+   entry together. To keep shipping it without targets, keep both entries.
+   Do not edit the previous deploy ledger: it preserves historical pin
+   commitments.
+3. Check that the target is absent from the new host map. Removing a target
+   from the release does not remove its deployed code.
+
+### Bump `svmVersion`
+
+1. Identify the published SVM release supplying the intended program IDs.
+   If immutable peers will change, use fresh program IDs for affected provers
+   and leave them uninitialized. Follow [Solana release coordination](#coordinate-with-the-solana-release).
+2. Set `svmVersion` in `release/instances.json` to that exact version without
+   `v`. Preview with that release's raw `program-ids.json`. Check moves of
+   affected provers, reciprocal EVM/Tron peers and their aggregators.
+   A version-only change with identical resolved peers does not move addresses.
+
+### Preview Address Impact locally
+
+Use a disposable detached checkout of the exact candidate commit with the
+pinned Node, Foundry and Yarn dependencies installed. The preview can
+rewrite version literals and create local build files. It does not publish,
+push, deploy or call chain RPC. Set `SVM_PROGRAM_IDS` to the absolute path of
+the original `program-ids.json` from the exact SVM release pinned by the
+candidate.
+
+Run this with Bash from the disposable checkout, with release tags already
+available locally:
+
+```bash
+set -e
+last=$(git tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname | head -1)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+if git rev-parse -q --verify "refs/tags/deploy/${last}" >/dev/null; then
+  git show "deploy/${last}:release/addresses.json" > "$tmp/previous.json"
+  deployer=$(jq -er .deployer "$tmp/previous.json")
+  previous=(--previous "$tmp/previous.json")
+elif [ -z "$(git tag --list 'deploy/v*')" ]; then
+  # First pipeline preview only: every instance is new.
+  deployer=0x000000000000000000000000000000000000dEaD
+  previous=()
+else
+  echo "Missing deploy baseline for ${last:-the selected commit}" >&2
+  exit 1
+fi
+
+yarn release:build --address-impact --version 0.0.0 --commit "$(git rev-parse HEAD)" \
+  --deployer "$deployer" "${previous[@]}" --svm-program-ids "$SVM_PROGRAM_IDS"
+```
+
+Missing Zero policy may make the comparison unavailable; this is not a
+successful Release dry run. Otherwise review the summary and compare
+`dist/service-addresses.json` with the previous release's host map for
+removals. Changed versions and moved addresses are preview values, not release
+outputs. Discard the scratch checkout after review.
+
+### Release input reference
 
 ### `release/instances.json`
 
@@ -296,7 +390,7 @@ The rebuild fetches `program-ids.json` from the exact SVM release pinned in
 source and checks its raw SHA-256 against the EVM manifest before resolving
 peers. It does not read current Solana peer accounts.
 
-Locally, from the released commit:
+Locally, in a disposable detached checkout of the released commit:
 
 ```bash
 # The first pipeline release has no previous one: leave out this line and --previous.
@@ -307,7 +401,7 @@ yarn release:build --version <version> --commit "$(git rev-parse HEAD)" \
   --svm-sha256 "$(jq -er .svm.programIdsSha256 /tmp/released/release-manifest.json)"
 ```
 
-The build stamps the working tree. `git checkout -- contracts && rm -r release/addresses.json dist` undoes it.
+The build stamps the scratch checkout. Discard it after comparing the results.
 
 ## When a run fails
 

@@ -41,7 +41,7 @@ jobs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # semantic-release and the previous deploy tag need history and tags
           persist-credentials: false
@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: Setup Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".nvmrc"
           cache: "yarn"
@@ -205,7 +205,7 @@ jobs:
       - name: Upload release candidate
         id: upload
         if: steps.plan.outputs.version != ''
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-v${{ steps.plan.outputs.version }}-${{ inputs.dry_run && 'dry-run' || 'publish' }}
           path: ${{ runner.temp }}/candidate/
@@ -315,6 +315,13 @@ jobs:
               ;;
             *) echo "::error::Unexpected release state for v${VERSION}"; exit 1 ;;
           esac
+
+      - name: Setup Foundry for pin recheck
+        if: steps.svm_recheck.outputs.read_only == 'false'
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+          cache: false
 
       - name: Recheck occupied pin baselines after approval
         if: steps.svm_recheck.outputs.read_only == 'false'

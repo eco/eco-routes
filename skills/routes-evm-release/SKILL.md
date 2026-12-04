@@ -181,16 +181,16 @@ gh workflow run reproduce.yml --repo eco/eco-routes -f tag="v${VERSION}"
 
 A successful run ends its summary with `Every asset of v<version> and the source at deploy/v<version> were reproduced.`
 
-The local commands are in `RELEASE.md` under "Reproducing a release". The local build stamps the working tree. `RELEASE.md` gives the command that undoes it. Run a local build only when the user asked for it and the working tree holds no other work.
+For byte-for-byte reproduction, use the commands in [Reproducing a release](../../RELEASE.md#reproducing-a-release) only when asked and only in a disposable detached checkout. The build stamps that checkout.
 
 ## Change release parameters, salts, or topology
 
-The next release picks up changes to the source files in `release/`. See [the field reference](../../RELEASE.md#changing-what-a-release-contains).
+The next release picks up changes to the source files in `release/`. Before editing, follow the applicable [recipe](../../RELEASE.md#changing-what-a-release-contains): add a supported prover and its aggregator membership, add a chain, retire an instance, or bump `svmVersion`.
 
 Rules:
 
 - Every constructor parameter is in exactly one of `args` and `deployArgs`.
-- In an argument, `@Name` is the address of another instance, `@self` is the instance's own address, and `$name` is a value only a deployment knows.
+- In an argument, `@Name` is another instance's address, `@self` is this instance's address, and `$name` is a named input. Hosted constructor inputs resolve at release time.
 - `svmVersion` pins the SVM release supplying `@svm:<program>` peers. The build downloads and hashes `program-ids.json` and publishes `resolved-instances.json`. Neither deploy nor verify accepts Solana peer overrides.
 - `3.4.0` is a preview-only placeholder. Before the first release, publish an SVM release with fresh IDs for affected provers, leave them uninitialized, then update the pin. Finalized mainnet peer accounts must be absent or match the candidate exactly. A version bump that reuses incompatible IDs fails too.
 - An SVM deploy must verify the selected EVM/Tron release's `svm.version` and `svm.programIdsSha256` before using its released EVM/Tron addresses. This reverse check belongs to the separate SVM deploy change, not the SVM release.
@@ -219,7 +219,9 @@ No instance may refer with `@Name` to an instance of the three per-chain contrac
 
 The build also checks contract rules in `scripts/release/rules.ts` before it compiles. They cover what a constructor would revert on, because a published release cannot be corrected. Examples: whitelist size and duplicates, aggregator members, duplicate or zero entries in a domain table, the pair caps of `CCTPProver`, the log size and Solana chain ids of `PolymerProver`. A failure lists every problem under `Invalid release configuration:`.
 
-A pull request that touches `contracts/`, `release/`, `scripts/release/`, `foundry.toml`, `remappings.txt`, `yarn.lock`, `package.json` or `release.yml` runs the `Address impact` workflow. Its summary shows what a release from that pull request would move, compared with the latest release its base descends from and built with that release's deployer. Before the first release it builds the release and only says that every instance is new. Its versions are placeholders: a changed contract shows `0.0.0`, and a moved address is not the one the release will fix. Read that summary before you approve a parameter or salt change.
+A pull request that touches the release inputs or tooling runs `Address impact`. It compares against the latest release reachable from the checkout when there is a deploy baseline. If the required Zero policy is the only missing input, it checks topology and reports that the exact comparison is unavailable. Preview versions and moved addresses are not release assets.
+
+For a local review, follow [Preview Address Impact locally](../../RELEASE.md#preview-address-impact-locally). Pass the previous deploy tag's ledger and deployer when a baseline exists. Run only in a disposable detached checkout: the entrypoint may stamp scratch files. The preview grants no release or deployment authority.
 
 Edit these files only when the user asked for the change. State which addresses the change moves and through which rule. An edit reaches a release only through a merged pull request.
 

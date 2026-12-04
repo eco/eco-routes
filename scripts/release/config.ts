@@ -91,7 +91,7 @@ export function integer(value: ArgValue | undefined): bigint | undefined {
   const exact =
     typeof value === 'number'
       ? Number.isSafeInteger(value)
-      : typeof value === 'string' && /^-?(0x[0-9a-fA-F]+|\d+)$/.test(value)
+      : typeof value === 'string' && /^(0x[0-9a-fA-F]+|-?\d+)$/.test(value)
   return exact ? BigInt(value as string | number) : undefined
 }
 
@@ -135,7 +135,10 @@ export function references(args: Args): string[] {
   const names = strings(args)
     .filter(
       (value) =>
-        value.startsWith('@') && value !== SELF && !value.startsWith(PEER),
+        value.startsWith('@') &&
+        value !== SELF &&
+        !value.startsWith(PEER) &&
+        !value.startsWith(SVM_PEER),
     )
     .map((value) => value.slice(1))
   return Array.from(new Set(names)).sort()

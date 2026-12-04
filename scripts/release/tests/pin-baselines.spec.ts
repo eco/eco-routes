@@ -3,9 +3,10 @@ const { alchemyRpc, checkPinBaselines } = require('../pin-baselines.cjs')
 const address = `0x${'a'.repeat(40)}`
 const endpoint = `0x${'b'.repeat(40)}`
 const other = `0x${'c'.repeat(40)}`
-const runtime = `0x${'d'.repeat(64)}`
-const empty =
-  '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470'
+const code = '0x00'
+// Keccak-256 of one zero byte, not empty bytecode.
+const runtime =
+  '0xbc36789e7a1e281436464229828f817d6612f7b477d66591ff96a9e064bcc98a'
 const block = '0x1234'
 
 function wiring() {
@@ -27,22 +28,22 @@ function wiring() {
 
 const addresses = { pinCommitments: { '1': { [address]: { endpoint } } } }
 
-function rpc(codeHash: unknown) {
+function rpc(bytecode: unknown) {
   return jest.fn(async (_chain: string, method: string) => {
     if (method === 'eth_blockNumber') return block
-    if (method === 'eth_getProof') return { address, codeHash }
+    if (method === 'eth_getCode') return bytecode
     throw new Error('Unexpected RPC method')
   })
 }
 
-it.each([runtime, empty])(
-  'accepts a new pin with code hash %s',
-  async (codeHash) => {
-    const read = rpc(codeHash)
+it.each([code, '0x'])(
+  'accepts a new pin with bytecode %s',
+  async (bytecode) => {
+    const read = rpc(bytecode)
     await checkPinBaselines(wiring(), addresses, {}, read)
     expect(read.mock.calls).toEqual([
       ['1', 'eth_blockNumber', []],
-      ['1', 'eth_getProof', [address, [], block]],
+      ['1', 'eth_getCode', [address, block]],
     ])
   },
 )
@@ -53,11 +54,7 @@ it('pins all new address checks on a chain to one block', async () => {
     constructor: { nativeErc20: endpoint },
     runtimeCodeHash: runtime,
   })
-  const read = jest.fn(async (_chain, method, params) =>
-    method === 'eth_blockNumber'
-      ? block
-      : { address: params[0], codeHash: runtime },
-  )
+  const read = rpc(code)
   await checkPinBaselines(
     candidate,
     {
@@ -70,19 +67,25 @@ it('pins all new address checks on a chain to one block', async () => {
   )
   expect(read.mock.calls).toEqual([
     ['1', 'eth_blockNumber', []],
-    ['1', 'eth_getProof', [address, [], block]],
-    ['1', 'eth_getProof', [other, [], block]],
+    ['1', 'eth_getCode', [address, block]],
+    ['1', 'eth_getCode', [other, block]],
   ])
 })
 
-it.each([`0x${'e'.repeat(64)}`, `0x${'0'.repeat(64)}`, '0x', null])(
-  'rejects unknown or malformed live code hash %s',
-  async (codeHash) => {
+it.each(['0x0', '0xzz', '0X', '0x\n', '0x00\n', null, { codeHash: runtime }])(
+  'rejects malformed live bytecode %j',
+  async (bytecode) => {
     await expect(
-      checkPinBaselines(wiring(), addresses, {}, rpc(codeHash)),
-    ).rejects.toThrow()
+      checkPinBaselines(wiring(), addresses, {}, rpc(bytecode)),
+    ).rejects.toThrow('invalid bytecode result')
   },
 )
+
+it('rejects live bytecode with a different Keccak-256 hash', async () => {
+  await expect(
+    checkPinBaselines(wiring(), addresses, {}, rpc('0x01')),
+  ).rejects.toThrow('live runtime hash does not match')
+})
 
 it('rejects occupied pins without a published runtime hash', async () => {
   const candidate = wiring()
@@ -90,9 +93,9 @@ it('rejects occupied pins without a published runtime hash', async () => {
     runtimeCodeHash: undefined,
   })
   await expect(
-    checkPinBaselines(candidate, addresses, {}, rpc(runtime)),
+    checkPinBaselines(candidate, addresses, {}, rpc(code)),
   ).rejects.toThrow('missing runtimeCodeHash')
-  await checkPinBaselines(candidate, addresses, {}, rpc(empty))
+  await checkPinBaselines(candidate, addresses, {}, rpc('0x'))
 })
 
 it('skips unchanged commitments even if absent from the previous active address map', async () => {
@@ -142,7 +145,7 @@ it('matches LayerZero tuples by field and preserves array order and prior values
   }
   const { sendLibrary, ...rest } = lzConfig
   const reordered = { ...rest, sendLibrary }
-  const read = rpc(runtime)
+  const read = rpc(code)
   await checkPinBaselines(
     withTuple({
       ...rest,
@@ -199,13 +202,21 @@ it('redacts transport errors containing the Alchemy key', async () => {
   )
 })
 
-it('rejects a proof for a different account even if its runtime hash matches', async () => {
-  const read = jest.fn(async (_chain: string, method: string) =>
-    method === 'eth_blockNumber'
-      ? block
-      : { address: other, codeHash: runtime },
+it('fails closed when the provider cannot return code at the pinned block', async () => {
+  const read = alchemyRpc(
+    'fixture-key',
+    async (_url: string, init: RequestInit) =>
+      Response.json({
+        jsonrpc: '2.0',
+        id: 1,
+        ...(JSON.parse(String(init.body)).method === 'eth_blockNumber'
+          ? { result: block }
+          : {
+              error: { code: -32000, message: 'historical state unavailable' },
+            }),
+      }),
   )
   await expect(
     checkPinBaselines(wiring(), addresses, {}, read),
-  ).rejects.toThrow('invalid account proof result')
+  ).rejects.toThrow('Alchemy RPC 1 eth_getCode did not return a result')
 })

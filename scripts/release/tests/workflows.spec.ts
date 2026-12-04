@@ -23,6 +23,17 @@ function steps(name: string): Record<string, string> {
 const pin = (name: string, variable: string): string | undefined =>
   workflow(name).match(new RegExp(`^  ${variable}: "([^"]+)"$`, 'm'))?.[1]
 
+it.each(['release.yml', 'address-impact.yml', 'reproduce.yml'])(
+  'pins every external action to a full commit SHA in %s',
+  (name) => {
+    for (const [, ref] of workflow(name).matchAll(
+      /^\s+uses: [^@\s]+@(\S+)/gm,
+    )) {
+      expect(ref).toMatch(/^[a-f0-9]{40}$/)
+    }
+  },
+)
+
 describe('release workflow', () => {
   const text = workflow('release.yml')
   const release = steps('release.yml')
@@ -44,7 +55,7 @@ describe('release workflow', () => {
     )
     expect(publish).toMatch(/\n    if: .*?!inputs\.dry_run/)
     expect(publish).toContain('\n    environment: release\n')
-    expect(publish).not.toMatch(/\b(?:yarn|npm|npx)\b|uses: foundry-rs/)
+    expect(publish).not.toMatch(/\b(?:yarn|npm|npx)\b/)
   })
 
   it('uses only the public deployer address during release', () => {
@@ -764,11 +775,21 @@ printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
     expect(order.indexOf('Recheck the publish ref')).toBeLessThan(
       order.indexOf('Create the maintenance branch'),
     )
-    const pins = order.indexOf('Recheck occupied pin baselines after approval')
-    expect(pins).toBeGreaterThan(
+    const setup = 'Setup Foundry for pin recheck'
+    const recheck = 'Recheck occupied pin baselines after approval'
+    expect(order.indexOf(setup)).toBeGreaterThan(
       order.indexOf('Recheck Solana peers after approval'),
     )
-    expect(pins).toBeLessThan(order.indexOf('Create the maintenance branch'))
+    expect(order.indexOf(setup)).toBeLessThan(order.indexOf(recheck))
+    for (const step of [setup, recheck]) {
+      expect(release[step]).toContain(
+        "if: steps.svm_recheck.outputs.read_only == 'false'",
+      )
+    }
+    expect(release[setup]).toContain('version: ${{ env.FOUNDRY_VERSION }}')
+    expect(order.indexOf(recheck)).toBeLessThan(
+      order.indexOf('Create the maintenance branch'),
+    )
     expect(order.indexOf('Create the maintenance branch')).toBeLessThan(
       order.indexOf('Tag the stamped source'),
     )

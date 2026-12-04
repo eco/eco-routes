@@ -50,7 +50,11 @@ function alchemyReadAccounts(apiKey, request = globalThis.fetch) {
         // A transport error can include the credential-bearing URL.
         throw new Error("Alchemy Solana RPC request failed")
       })
-      if (response.status === 429 && attempt < 2) {
+      if (
+        (response.status === 429 ||
+          (response.status >= 500 && response.status < 600)) &&
+        attempt < 2
+      ) {
         await response.body?.cancel().catch(() => {})
         await delay(250 * 2 ** attempt)
         continue

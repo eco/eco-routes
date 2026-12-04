@@ -1,3 +1,4 @@
+const { execFileSync } = require("node:child_process")
 const { readFileSync } = require("node:fs")
 const { join } = require("node:path")
 const { setTimeout: delay } = require("node:timers/promises")
@@ -25,11 +26,10 @@ const NETWORKS = {
   57073: "ink-mainnet",
 }
 const TRON = "728126428"
-const EMPTY_CODE_HASH =
-  "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
 const ADDRESS = /^0x[0-9a-f]{40}$/i
 const HASH = /^0x[0-9a-f]{64}$/i
 const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/i
+const BYTECODE = /^0x(?:[0-9a-fA-F]{2})+$/
 const isHex = (value, pattern) =>
   typeof value === "string" && pattern.test(value)
 
@@ -219,21 +219,26 @@ async function checkPinBaselines(wiring, candidate, previous, rpc) {
         if (!isHex(block, QUANTITY))
           throw new Error(`${chain}: invalid RPC block number`)
       }
-      const proof = await rpc(chain, "eth_getProof", [target, [], block])
-      if (
-        !isHex(proof?.address, ADDRESS) ||
-        proof.address.toLowerCase() !== target ||
-        !isHex(proof.codeHash, HASH)
-      ) {
-        throw new Error(
-          `${label}: invalid account proof result at block ${block}`,
-        )
-      }
-      const codeHash = proof.codeHash.toLowerCase()
-      if (codeHash === EMPTY_CODE_HASH) continue
+      const code = await rpc(chain, "eth_getCode", [target, block])
+      if (code === "0x") continue
+      if (!isHex(code, BYTECODE))
+        throw new Error(`${label}: invalid bytecode result at block ${block}`)
       if (runtimeCodeHash === undefined)
         throw new Error(`${label}: missing runtimeCodeHash`)
-      if (codeHash !== runtimeCodeHash.toLowerCase())
+      let codeHash
+      try {
+        codeHash = execFileSync("cast", ["keccak"], {
+          input: code,
+          encoding: "utf8",
+          timeout: 5_000,
+          maxBuffer: 1024,
+        }).trim()
+      } catch {
+        throw new Error(`${label}: Foundry cast keccak failed`)
+      }
+      if (!isHex(codeHash, HASH))
+        throw new Error(`${label}: invalid hash from Foundry cast keccak`)
+      if (codeHash.toLowerCase() !== runtimeCodeHash.toLowerCase())
         throw new Error(
           `${label}: live runtime hash does not match wiring at block ${block}`,
         )

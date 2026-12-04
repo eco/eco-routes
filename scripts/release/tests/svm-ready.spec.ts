@@ -190,27 +190,38 @@ it('redacts credential-bearing transport failures', async () => {
   expect(request).toHaveBeenCalledTimes(1)
 })
 
-it('retries HTTP 429 at most twice and does not retry peer mismatch', async () => {
-  const stale = account(
-    programs.hyper_prover.address,
-    '9b0caae01efacc8200000000',
-  )
-  const request = jest
-    .fn()
-    .mockResolvedValueOnce(new Response(null, { status: 429 }))
-    .mockResolvedValueOnce(
-      Response.json({ result: { value: [stale, null, null] } }),
+it.each([429, 500, 503])(
+  'retries HTTP %i at most twice and does not retry peer mismatch',
+  async (status) => {
+    const stale = account(
+      programs.hyper_prover.address,
+      '9b0caae01efacc8200000000',
     )
+    const request = jest
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(
+        Response.json({ result: { value: [stale, null, null] } }),
+      )
+    await expect(
+      check(alchemyReadAccounts('fixture-key', request)),
+    ).rejects.toThrow('hyper_prover is initialized with different peers')
+    expect(request).toHaveBeenCalledTimes(2)
+
+    const unavailable = jest.fn(async () => new Response(null, { status }))
+    await expect(
+      check(alchemyReadAccounts('fixture-key', unavailable)),
+    ).rejects.toThrow(`HTTP ${status}`)
+    expect(unavailable).toHaveBeenCalledTimes(3)
+  },
+)
+
+it('does not retry HTTP authentication errors', async () => {
+  const request = jest.fn(async () => new Response(null, { status: 401 }))
   await expect(
     check(alchemyReadAccounts('fixture-key', request)),
-  ).rejects.toThrow('hyper_prover is initialized with different peers')
-  expect(request).toHaveBeenCalledTimes(2)
-
-  const limited = jest.fn(async () => new Response(null, { status: 429 }))
-  await expect(
-    check(alchemyReadAccounts('fixture-key', limited)),
-  ).rejects.toThrow('HTTP 429')
-  expect(limited).toHaveBeenCalledTimes(3)
+  ).rejects.toThrow('HTTP 401')
+  expect(request).toHaveBeenCalledTimes(1)
 })
 
 it('finds each chain peer by its contract, whatever the instance is called', () => {
