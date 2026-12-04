@@ -61,7 +61,7 @@ export function removeScratch(): void {
 /**
  * The fixture project, changed to look like production where it matters: the
  * Portal creates its Vault and Executor, HyperProver's Solana peer is fixed,
- * and HyperProver refuses a zero mailbox, so a bad input reverts.
+ * and HyperProver rejects a sentinel mailbox to exercise replay reverts.
  */
 export function checkout(edit?: (root: string) => void): string {
   const root = tempDir('deployer-release-')
@@ -84,7 +84,7 @@ export function checkout(edit?: (root: string) => void): string {
   replace(
     'contracts/HyperProver.sol',
     'MAILBOX = mailbox;',
-    'require(mailbox != address(0), "no mailbox");\n        MAILBOX = mailbox;',
+    'require(uint160(mailbox) != 0xcc, "invalid mailbox");\n        MAILBOX = mailbox;',
   )
   replace(
     'release/instances.json',
@@ -154,7 +154,6 @@ export function startChain(
 export function chainsFile(
   release: LoadedRelease,
   chains: LocalChain[],
-  inputs: Record<string, Record<string, Record<string, Address>>> = {},
 ): ChainsFile {
   return {
     schema: 1,
@@ -174,13 +173,7 @@ export function chainsFile(
           },
           explorers: [],
           contracts: Object.fromEntries(
-            release.topology[chainId].instances.map((name) => [
-              name,
-              inputs[chainId]?.[name] ??
-                (name === 'HyperProver'
-                  ? { mailbox: '0x00000000000000000000000000000000000000aa' }
-                  : {}),
-            ]),
+            release.topology[chainId].instances.map((name) => [name, {}]),
           ),
         } satisfies ChainSettings,
       ]),

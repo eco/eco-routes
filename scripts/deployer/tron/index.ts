@@ -195,6 +195,7 @@ interface ChainReads {
 interface Classified {
   status: Status
   reason?: string
+  observedRuntimeCodeHash?: Hex
   gasUsed: bigint
   created: Created[]
 }
@@ -363,7 +364,12 @@ function classifyCode(
 
     if (problems.length > 0) return foreign(problems)
 
-    return { status: 'Live', gasUsed: 0n, created: portal.created }
+    return {
+      status: 'Live',
+      gasUsed: 0n,
+      created: portal.created,
+      observedRuntimeCodeHash: keccak256(code),
+    }
   })
 }
 
@@ -413,6 +419,9 @@ function instancePlan(
       runtimeCodeHash: maskedRuntimeHash(target.artifact),
       slots: {},
     },
+    ...(classified.observedRuntimeCodeHash && {
+      observedRuntimeCodeHash: classified.observedRuntimeCodeHash,
+    }),
     gasUsed: classified.gasUsed.toString(),
     created: classified.created,
   }

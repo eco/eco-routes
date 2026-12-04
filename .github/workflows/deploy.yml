@@ -61,6 +61,8 @@ jobs:
     outputs:
       hash: ${{ steps.plan.outputs.hash }}
       chains_commit: ${{ steps.chains.outputs.commit }}
+      plan_sha256: ${{ steps.plan_bytes.outputs.sha256 }}
+      artifact: ${{ steps.plan_artifact.outputs.artifact-id }}
     steps:
       - name: Validate inputs
         run: |
@@ -195,11 +197,25 @@ jobs:
             --contracts "$CONTRACTS" --out out "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY" 2>&1 \
             | yarn -s deployer redact | tee out/plan.log
 
+      - name: Hash the exact approved plan bytes
+        id: plan_bytes
+        run: |
+          digest=$(shasum -a 256 < out/plan.json)
+          printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload approved plan
+        id: plan_artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: approved-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/plan.json
+          if-no-files-found: error
+
       - name: Upload failed plan record
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: failed-plan-v${{ inputs.version }}-${{ inputs.environment }}
+          name: failed-plan-v${{ inputs.version }}-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: out/
           if-no-files-found: ignore
 
@@ -210,6 +226,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     environment: release
+    permissions:
+      actions: read
+      contents: read
+      attestations: read
+    outputs:
+      artifact: ${{ steps.evidence_artifact.outputs.artifact-id }}
     env:
       CHAINS_COMMIT: ${{ needs.plan.outputs.chains_commit }}
     steps:
@@ -287,6 +309,25 @@ jobs:
           yarn -s deployer check --version "$VERSION" --release "$ASSETS" "${previous[@]}" 2>&1 \
             | yarn -s deployer redact | tee out/check.log
 
+      - name: Download approved plan
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          artifact-ids: ${{ needs.plan.outputs.artifact || '0' }}
+          path: ${{ runner.temp }}/approved
+
+      - name: Preserve approved plan
+        env:
+          APPROVED: ${{ needs.plan.outputs.hash }}
+          PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+        run: |
+          plan="$RUNNER_TEMP/approved/plan.json"
+          digest=$(shasum -a 256 < "$plan")
+          test "${digest%% *}" = "$PLAN_SHA256"
+          jq -e --arg hash "$APPROVED" '.approvable == true and .combinedHash == $hash' "$plan" >/dev/null
+          cp "$plan" out/approved-plan.json
+
       # apply plans every listed chain again and stops before any write unless the combined
       # hash equals the approved one. It requires the key's address to be the release's deployer.
       - name: Apply
@@ -316,6 +357,7 @@ jobs:
       # Also after a stopped chain: the others may have deployed. A red verification never
       # calls for a redeploy; verify.yml retries it without a key.
       - name: Verify
+        id: verify
         if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
         env:
           ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
@@ -337,6 +379,114 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: deploy-v${{ inputs.version }}-${{ inputs.environment }}
+          name: deploy-v${{ inputs.version }}-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: out/
           if-no-files-found: ignore
+
+      - name: Upload publication evidence
+        id: evidence_artifact
+        if: ${{ success() && steps.apply.outcome == 'success' && steps.verify.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deployment-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            out/pins.json
+            out/record.json
+            out/approved-plan.json
+          if-no-files-found: error
+
+  # Never give release write access to jobs that run code from the deploy tag.
+  publish:
+    needs: [plan, deploy]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download publication evidence
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          artifact-ids: ${{ needs.deploy.outputs.artifact || '0' }}
+          path: ${{ runner.temp }}/evidence
+
+      - name: Check and stage deployment evidence
+        id: evidence
+        env:
+          APPROVED: ${{ needs.plan.outputs.hash }}
+          PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/evidence"
+          for file in pins.json record.json approved-plan.json; do
+            if [ ! -s "$file" ]; then
+              echo "::error::Missing or empty deployment evidence: $file"
+              exit 1
+            fi
+          done
+          digest=$(shasum -a 256 < approved-plan.json)
+          test "${digest%% *}" = "$PLAN_SHA256"
+          jq -e --arg hash "$APPROVED" '.approvable == true and .combinedHash == $hash' approved-plan.json >/dev/null
+          # Verify may see a different plan hash after deployment, but the
+          # release, settings and selected chains must still match approval.
+          jq -e --slurpfile approved approved-plan.json --slurpfile records record.json '
+            $approved[0] as $plan |
+            .schema == 1 and
+            .version == $plan.version and
+            .environment == $plan.environment and
+            .manifestSha256 == $plan.manifestSha256 and
+            .deployCommit == $plan.deployCommit and
+            .chainsFile == $plan.chainsFile and
+            (.chains | keys) == ($plan.chains | keys) and
+            ($records[0] | map(.chainId) | sort) == ($plan.chains | keys) and
+            all($records[0][]; .outcome == "done")
+          ' pins.json >/dev/null
+
+          suffix="${ENVIRONMENT}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mv pins.json "pins-${suffix}.json"
+          mv record.json "record-${suffix}.json"
+          printf 'pins=%s\nrecord=%s\n' "$PWD/pins-${suffix}.json" "$PWD/record-${suffix}.json" >> "$GITHUB_OUTPUT"
+
+      - name: Attest deployment evidence
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ steps.evidence.outputs.pins }}
+            ${{ steps.evidence.outputs.record }}
+
+      - name: Attach deployment evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINS: ${{ steps.evidence.outputs.pins }}
+          RECORD: ${{ steps.evidence.outputs.record }}
+        run: |
+          source="v${VERSION}"
+          draft=$(gh release view "$source" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+          if [ "$draft" != false ]; then
+            echo "::error::Release $source is not published."
+            exit 1
+          fi
+
+          tag="deploy/${source}"
+          marker="Deployment evidence managed by the Deploy workflow."
+          # An API error must not be mistaken for an absent release.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -ces --arg tag "$tag" '
+                if length == 0 or any(.[]; type != "array") then error("Expected release pages")
+                else [.[][] | select(.tag_name == $tag)]
+                end
+              ')
+          if [ "$existing" = '[]' ]; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --prerelease --latest=false --title "Deployment evidence for ${source}" --notes "$marker"
+          elif ! jq -e --arg marker "$marker" '
+            length == 1 and (.[0] | .draft == false and .prerelease == true and .body == $marker)
+          ' <<< "$existing" >/dev/null; then
+            echo "::error::Release $tag is not a deployment evidence prerelease."
+            exit 1
+          fi
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "$PINS" "$RECORD"

@@ -1,7 +1,7 @@
 /**
  * What deploying one released instance on one EVM chain means: the factory
  * call that creates it at the release's address, from the release's bytes,
- * the release's arguments and the chain file's deployment inputs. Nothing
+ * the release's arguments and any operational deployment inputs. Nothing
  * here reads a chain.
  */
 import * as fs from 'fs'
@@ -91,6 +91,21 @@ function argumentsOn(
   }
 }
 
+/** The constructor input owned by the release rather than the chain file. */
+export function pinnedInput(
+  release: LoadedRelease,
+  name: string,
+  chain: string,
+): { key: string; value: Address | undefined } | undefined {
+  const pins = release.protocolPins.chains[chain]
+  switch (name) {
+    case 'HyperProver':
+      return { key: 'mailbox', value: pins?.hyperlane?.mailbox }
+    case 'CCTPProver':
+      return { key: 'transmitter', value: pins?.cctp?.messageTransmitter }
+  }
+}
+
 interface WiredContract {
   creates?: Record<string, { address: Address; runtimeCodeHash: Hex }>
 }
@@ -147,10 +162,18 @@ export function targetOf(
   const record = recordOn(release.addresses, name, chain)
   const { abi, bytecode } = release.artifacts[instance.contract]
   const args = argumentsOn(release, name, chain)
+  const pin = pinnedInput(release, name, chain)
+  const inputs = settings.contracts[name] ?? {}
+  if (pin && pin.value === undefined) {
+    throw new Error(
+      `${name} on chain ${chain}: missing release pin for ${pin.key}`,
+    )
+  }
   const context = {
     addresses: addressesOn(release, chain),
     self: record.address,
-    inputs: settings.contracts[name] ?? {},
+    inputs:
+      pin?.value === undefined ? inputs : { ...inputs, [pin.key]: pin.value },
     chainId: Number(chain),
   }
   const constructorArgs = encodeArgs(constructorInputs(abi), args, context)

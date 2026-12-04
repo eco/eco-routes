@@ -482,6 +482,12 @@ describe('planTron', () => {
       LocalProverTron: 'Live',
       AggregatorProverTron: 'Live',
     })
+    expect(portal.observedRuntimeCodeHash).toBe(
+      keccak256(node.chain.deploys[portal.address.toLowerCase()]),
+    )
+    expect(portal.observedRuntimeCodeHash).not.toBe(
+      portal.expected.runtimeCodeHash,
+    )
     expect(
       portal.created.map(({ contract, address }) => [contract, address]),
     ).toEqual([

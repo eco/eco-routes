@@ -58,6 +58,8 @@ gh workflow run verify.yml --repo eco/eco-routes --ref main \
 
 It plans again, requires every selected instance `Live`, then checks each explorer and submits only what is not verified. It is idempotent. A bytecode mismatch or rejected key is permanent: report the explorer's response from `verify-v<version>-production`; do not retry it blindly. The Portal's nested `Executor` and `Vault` are verified with it.
 
+Standalone Verify writes an Actions artifact; it does not attach attested evidence to a GitHub Release. If only publication failed, inspect the companion prerelease and asset hashes first, then re-run only the failed publication job once the cause is resolved. If apply or pin collection did not produce publishable evidence, reconcile every selected instance and obtain authorization for a fresh Deploy plan. An all-`Live` selection verifies and collects evidence without sending a transaction. If the fresh plan proposes a send, stop and review the difference.
+
 ## What never to do
 
 - Redeploy, or sign a second transaction for an instance, to repair a red job or a red verification.

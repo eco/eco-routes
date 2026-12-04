@@ -21,6 +21,7 @@ import type { Hex } from 'viem'
 import { TRON_CHAIN_ID } from '../release/config'
 import { applyPlan, assertApproved, isClean, signerOf } from './apply'
 import { readChainsFile } from './chains'
+import { observePins } from './pins'
 import { makePlan, selectionOf, type PlanInput } from './plan'
 import { describeError, redact } from './redact'
 import {
@@ -192,6 +193,9 @@ function apply(values: Values): Promise<void> {
 
 function verify(values: Values): Promise<void> {
   const out = required(values, 'out')
+  const pinsFile = path.join(out, 'pins.json')
+
+  fs.rmSync(pinsFile, { force: true })
 
   return planAndWrite(values).then(({ plan: planned, input }) => {
     const settings = input.chainsFile.chains[input.environment]
@@ -216,6 +220,10 @@ function verify(values: Values): Promise<void> {
       if (!isVerified(records, settings)) {
         throw new Error('a chain could not be verified; see verify.json')
       }
+
+      return observePins(planned, input.release, settings).then((pins) => {
+        fs.writeFileSync(pinsFile, `${redact(JSON.stringify(pins, null, 2))}\n`)
+      })
     })
   })
 }

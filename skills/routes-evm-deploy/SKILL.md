@@ -101,9 +101,10 @@ gh workflow run deploy.yml --repo eco/eco-routes --ref main \
 - A dispatch made only to read the plan must be rejected at the gate. A run waiting for approval holds the `deploy-production` concurrency slot. A second dispatch waits for it; a third replaces the waiting second.
 - The approved job plans again and stops before any write on any chain unless the combined hash is unchanged. Never edit the hash or bypass the gate; dispatch again and review the new plan.
 - `apply` processes chains in list order, one signed transaction per `Deploy`. A stopped chain does not stop the others. The job ends red if any chain stopped.
-- Every outcome leaves the artifact `deploy-v<version>-production` with `plan.json`, `record.json` and redacted logs. A failed plan leaves `failed-plan-v<version>-production`.
+- The deploy job uploads `deploy-v<version>-production-<run>-<attempt>` with `approved-plan.json`, the fresh `plan.json`, `record.json` and redacted logs as available.
+- After successful apply, verification and pin collection, the publish job attests `pins-production-<run>-<attempt>.json` and `record-production-<run>-<attempt>.json`. It attaches them to the companion `deploy/v<version>` prerelease, never to the checksummed `v<version>` release assets.
 
-After the run, report per chain: outcome, each transaction hash, each instance's status in a fresh plan, and each explorer's verification. A green job is not the evidence; the fresh plan showing `Live` is.
+After the run, report per chain: outcome, each transaction hash, each instance's status in a fresh plan, and each explorer's verification. Link the attested deployment evidence if published; distinguish the approved pre-apply plan from the post-deploy observation.
 
 ## 5. Recovery
 
@@ -114,7 +115,7 @@ Read [recovery.md](references/recovery.md) before any retry. It covers unknown o
 Membership and addresses come from the release, never from the chain file or a dispatch input.
 
 1. If the release does not list the instance on that chain, the change is a release change: `release/topology.json` (and `release/instances.json` for a new deployment input name), merged by pull request, then a new release. Hosting a bridge prover on a new chain changes its peers' domain tables, so the release moves them; read the `Address impact` summary.
-2. Open a pull request to `deployments/chains.json` with the chain's entry: `name`, `genesisHash` (`eth_getBlockByNumber("0x0")` from a trusted RPC), `rpc`, `confirmations`, `receiptTimeoutSeconds`, `gas` (or `tron`), `explorers` with `required` set, and for each instance exactly its `deployArgs`, taken from the bridge operator's published registry. Never invent a value: leave a chain out until every value has a source.
+2. Open a pull request to `deployments/chains.json` with the chain's entry: `name`, `genesisHash` (`eth_getBlockByNumber("0x0")` from a trusted RPC), `rpc`, `confirmations`, `receiptTimeoutSeconds`, `gas` (or `tron`), `explorers` with `required` set, and the remaining per-instance deployment inputs. Hyperlane mailboxes and CCTP transmitters come from the release's `protocol-pins.json`; do not duplicate them in `deployments/chains.json`. Never invent a value: leave a chain out until every value has a source.
 3. Check that CreateX is deployed at its canonical address on the chain, or, on Tron, the release's pinned `tronCreate2` factory. A plan reports a missing factory as `Unsupported`.
 4. After both merge and the release is published, dispatch with that chain in `chains` (section 4).
 

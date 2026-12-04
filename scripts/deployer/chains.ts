@@ -7,6 +7,7 @@ import { createHash } from 'crypto'
 import * as fs from 'fs'
 import { isAddress, type Address } from 'viem'
 import { TRON_CHAIN_ID } from '../release/config'
+import { pinnedInput } from './targets'
 import {
   CHAINS_FILE_SCHEMA,
   EXPLORER_TYPES,
@@ -157,9 +158,9 @@ function explorerProblems(where: string, explorers: unknown): string[] {
 }
 
 /**
- * The deployment inputs one chain gives: exactly the instances the release
- * puts on it, each with exactly its `deployArgs`, each an address that is
- * not one of the release's own.
+ * The deployment inputs one chain gives: only the instances the release
+ * puts on it, with their deployment arguments not pinned by the release.
+ * Each input is an address that is not one of the release's own.
  */
 function contractProblems(
   where: string,
@@ -187,12 +188,15 @@ function contractProblems(
         const inputs = contracts[name]
         const at = `${where}.contracts.${name}`
         if (!isObject(inputs)) return [`${at} must be an object`]
+        const pin = pinnedInput(release, name, chainId)
 
         return [
           ...keyProblems(
             at,
             inputs,
-            release.config.production[name].deployArgs ?? [],
+            (release.config.production[name].deployArgs ?? []).filter(
+              (input) => input !== pin?.key,
+            ),
           ),
           ...Object.entries(inputs)
             .filter(

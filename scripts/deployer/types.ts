@@ -6,6 +6,7 @@
 import type { Abi, Address, Hex } from 'viem'
 import type { ReleaseConfig } from '../release/config'
 import type { AddressesFile, Kind } from '../release/derive'
+import type { ProtocolPins } from '../release/protocol-pins'
 
 /** The fields of release-manifest.json the deployer reads */
 export interface ReleaseManifest {
@@ -41,6 +42,7 @@ export interface LoadedRelease {
   /** resolved-instances.json: the release configuration with its Solana peers resolved */
   config: ReleaseConfig
   topology: Record<string, { name: string; instances: string[] }>
+  protocolPins: ProtocolPins
   /** By `<source path>:<contract name>` */
   artifacts: Record<string, Artifact>
   /** Parsed `<Contract>.standard-json-input.json` of a released contract */
@@ -99,9 +101,9 @@ export interface ChainSettings {
   tron?: TronFeeSettings
   explorers: ExplorerSettings[]
   /**
-   * Deployment inputs by instance: exactly the instance's `deployArgs`, each an
-   * address. An instance with none is `{}`. Only instances the release puts
-   * on this chain may appear.
+   * Operational deployment inputs by instance: the instance's `deployArgs`
+   * not supplied by the release, each an address. Only instances hosted on
+   * this chain may appear.
    */
   contracts: Record<string, Record<string, Address>>
 }
@@ -162,6 +164,8 @@ export interface InstancePlan {
     /** Storage slot → value the constructor wrote at the address */
     slots: Record<Hex, Hex>
   }
+  /** Raw deployed runtime observed for a Live TVM instance, never the masked template. */
+  observedRuntimeCodeHash?: Hex
   /** Gas the replay used, decimal */
   gasUsed: string
   created: Created[]

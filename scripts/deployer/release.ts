@@ -11,6 +11,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { verifyDist } from '../release/build'
 import { contractName } from '../release/config'
+import { parseProtocolPins, PROTOCOL_PINS } from '../release/protocol-pins'
 import { RESOLVED_INSTANCES } from '../release/svm'
 import type { Artifact, LoadedRelease, ReleaseManifest } from './types'
 
@@ -50,6 +51,7 @@ export function loadRelease(dir: string): LoadedRelease {
   const released = Array.from(
     new Set(Object.values(config.production).map(({ contract }) => contract)),
   )
+  const topology = readJson<LoadedRelease['topology']>(dir, 'topology.json')
 
   return {
     dir,
@@ -58,7 +60,8 @@ export function loadRelease(dir: string): LoadedRelease {
     manifestSha256: sha256(manifestBytes),
     addresses: readJson(dir, 'addresses.json'),
     config,
-    topology: readJson(dir, 'topology.json'),
+    topology,
+    protocolPins: parseProtocolPins(readJson(dir, PROTOCOL_PINS), topology),
     artifacts: Object.fromEntries(
       released.map((contract) => [
         contract,

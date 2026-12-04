@@ -1,6 +1,12 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { createPublicClient, createTestClient, http, type Hex } from 'viem'
+import {
+  createPublicClient,
+  createTestClient,
+  http,
+  type Address,
+  type Hex,
+} from 'viem'
 import { TRON_CHAIN_ID } from '../../release/config'
 import {
   applyPlan,
@@ -11,6 +17,7 @@ import {
   TransportError,
   type Broadcast,
 } from '../apply'
+import { observePins } from '../pins'
 import { makePlan, selectionOf, type PlanInput } from '../plan'
 import { targetOf } from '../targets'
 import type { ChainsFile, LoadedRelease, Plan, Status } from '../types'
@@ -36,6 +43,13 @@ afterAll(() => {
   stopChains()
   removeScratch()
 })
+
+function withMailbox(built: LoadedRelease, mailbox: Address): LoadedRelease {
+  const protocolPins = structuredClone(built.protocolPins)
+  protocolPins.chains['10'].hyperlane = { mailbox }
+
+  return { ...built, protocolPins }
+}
 
 function inputOf(
   built: LoadedRelease,
@@ -242,16 +256,13 @@ describeE2e('deploy on local chains', () => {
             }),
           )
           .then(() => {
-            const file = chainsFile(built, [chains[0]], {
-              '10': {
-                HyperProver: {
-                  mailbox: '0x00000000000000000000000000000000000000bb',
-                },
-              },
-            })
+            const mismatched = withMailbox(
+              built,
+              '0x00000000000000000000000000000000000000bb',
+            )
 
             return makePlan(
-              inputOf(built, [chains[0]], file, {
+              inputOf(mismatched, [chains[0]], undefined, {
                 contracts: 'AggregatorProver',
               }),
             )
@@ -313,6 +324,25 @@ describeE2e('deploy on local chains', () => {
         .then((plan) => {
           expect(problemsOf(plan)).toEqual([])
           expect(statuses(plan)).toEqual({ '11': { Portal: 'Live' } })
+          const settings = input.chainsFile.chains.production
+          settings['11'].rpc = { provider: 'public', url: chain.url }
+          const portal = plan.chains['11'].instances[0]
+
+          return expect(
+            observePins(plan, built, settings),
+          ).resolves.toMatchObject({
+            chains: {
+              '11': {
+                block: plan.chains['11'].block,
+                instances: {
+                  Portal: {
+                    address: portal.address,
+                    runtimeCodeHash: portal.expected.runtimeCodeHash,
+                  },
+                },
+              },
+            },
+          })
         })
     }))
 
@@ -460,15 +490,12 @@ describeE2e('deploy on local chains', () => {
   it('shows a reverting constructor and a missing factory before approval', () => {
     return Promise.all([startChain('10'), startChain('11', false)]).then(
       (chains) => {
-        const zeroMailbox = chainsFile(built, chains, {
-          '10': {
-            HyperProver: {
-              mailbox: '0x0000000000000000000000000000000000000000',
-            },
-          },
-        })
+        const invalidMailbox = withMailbox(
+          built,
+          '0x00000000000000000000000000000000000000cc',
+        )
 
-        return makePlan(inputOf(built, chains, zeroMailbox)).then((plan) => {
+        return makePlan(inputOf(invalidMailbox, chains)).then((plan) => {
           const chain10 = plan.chains['10']
 
           expect(plan.approvable).toBe(false)
@@ -478,7 +505,7 @@ describeE2e('deploy on local chains', () => {
             AggregatorProver: 'Unsupported',
           })
           expect(chain10.instances[1].reason).toBe(
-            'the deployment reverts: Error(no mailbox)',
+            'the deployment reverts: Error(invalid mailbox)',
           )
           expect(chain10.instances[2].reason).toBe(
             'depends on HyperProver, which is not live or deployable here',

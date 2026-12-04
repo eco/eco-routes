@@ -2,6 +2,7 @@ import type { Hex } from 'viem'
 import { chainsFileProblems } from '../chains'
 import { combinedHash, precompileProblems, selectionOf } from '../plan'
 import { describeError, redact } from '../redact'
+import { targetOf } from '../targets'
 import type { ChainsFile, Plan } from '../types'
 import { isVerified, verifyPlan } from '../verify'
 import {
@@ -43,22 +44,22 @@ describe('the chain file and the selection', () => {
   it('rejects a member the release does not put on the chain', () => {
     expect(
       problems((file) => {
-        file.production['11'].contracts.HyperProver = {
-          mailbox: '0x00000000000000000000000000000000000000aa',
-        }
+        file.production['11'].contracts.HyperProver = {}
       }),
     ).toEqual([
       'chains.json production.11.contracts: unknown field HyperProver',
     ])
   })
 
-  it('rejects a missing or an extra constructor value', () => {
+  it('rejects operational overrides of release pins and unknown inputs', () => {
     expect(
       problems((file) => {
-        file.production['10'].contracts.HyperProver = {}
+        file.production['10'].contracts.HyperProver = {
+          mailbox: '0x00000000000000000000000000000000000000aa',
+        }
       }),
     ).toEqual([
-      'chains.json production.10.contracts.HyperProver: missing mailbox',
+      'chains.json production.10.contracts.HyperProver: unknown field mailbox',
     ])
     expect(
       problems((file) => {
@@ -71,16 +72,49 @@ describe('the chain file and the selection', () => {
     ])
   })
 
-  it('rejects an address of the release and a salt', () => {
+  it('uses the release mailbox even when direct target input tries to override it', () => {
+    const settings = valid().production['10']
+    settings.contracts.HyperProver.mailbox =
+      '0x00000000000000000000000000000000000000bb'
+
     expect(
-      problems((file) => {
-        file.production['10'].contracts.HyperProver = {
-          mailbox: built.addresses.production.Portal.address,
-        }
-      }),
-    ).toEqual([
-      'chains.json production.10.contracts.HyperProver.mailbox is an address of this release; the chain file holds only external inputs',
-    ])
+      targetOf(built, settings, 'HyperProver', '10').constructor.mailbox,
+    ).toBe(built.protocolPins.chains['10'].hyperlane?.mailbox)
+  })
+
+  it('keeps requiring operational inputs and rejects release-owned addresses', () => {
+    const operational = {
+      ...built,
+      config: {
+        ...built.config,
+        production: {
+          ...built.config.production,
+          Portal: {
+            ...built.config.production.Portal,
+            deployArgs: ['nativeErc20'],
+          },
+        },
+      },
+    }
+    const file = valid()
+    expect(chainsFileProblems(file, operational, 'production', ['10'])).toEqual(
+      [
+        'chains.json production.10.contracts.Portal: missing nativeErc20',
+        'chains.json production.11.contracts.Portal: missing nativeErc20',
+      ],
+    )
+    file.production['10'].contracts.Portal.nativeErc20 =
+      built.addresses.production.HyperProver.address
+    file.production['11'].contracts.Portal.nativeErc20 =
+      '0x00000000000000000000000000000000000000aa'
+    expect(chainsFileProblems(file, operational, 'production', ['10'])).toEqual(
+      [
+        'chains.json production.10.contracts.Portal.nativeErc20 is an address of this release; the chain file holds only external inputs',
+      ],
+    )
+  })
+
+  it('rejects an operational salt', () => {
     expect(
       problems((file) => {
         Object.assign(file.production['10'], { salt: 1 })

@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'child_process'
+import { createHash } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -24,6 +25,9 @@ interface Step {
 }
 
 interface Job {
+  if?: string
+  needs?: string | string[]
+  permissions?: Record<string, string>
   environment?: string
   'timeout-minutes'?: number
   outputs?: Record<string, string>
@@ -204,13 +208,13 @@ const uploadsRecords: Rule = (workflow) => {
     ...violate(
       failed.if !== 'failure()' ||
         failed.with?.name !==
-          'failed-plan-v${{ inputs.version }}-${{ inputs.environment }}',
+          'failed-plan-v${{ inputs.version }}-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}',
       'no failed-plan record',
     ),
     ...violate(
       record.if !== 'always()' ||
         record.with?.name !==
-          'deploy-v${{ inputs.version }}-${{ inputs.environment }}',
+          'deploy-v${{ inputs.version }}-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}',
       'no deploy record on every outcome',
     ),
   ]
@@ -222,9 +226,17 @@ const readsOnly: Rule = (workflow) => [
       JSON.stringify({ contents: 'read', attestations: 'read' }),
     'permissions are not contents: read, attestations: read',
   ),
-  ...Object.entries(workflow.jobs).flatMap(([name, job]) =>
-    violate('permissions' in job, `${name} widens permissions`),
-  ),
+  ...Object.entries(workflow.jobs).flatMap(([name, job]) => {
+    if (name === 'publish') return []
+
+    return violate(
+      name === 'deploy'
+        ? JSON.stringify(job.permissions) !==
+            JSON.stringify({ actions: 'read', ...workflow.permissions })
+        : job.permissions !== undefined,
+      `${name} has unexpected permissions`,
+    )
+  }),
 ]
 
 const pinsActions: Rule = (workflow) =>
@@ -242,6 +254,8 @@ const pinsActions: Rule = (workflow) =>
 
 const runsFromDeployTag: Rule = (workflow) =>
   Object.entries(workflow.jobs).flatMap(([name, job]) => {
+    if (name === 'publish') return []
+
     const checkouts = job.steps.filter((step) =>
       step.uses?.startsWith('actions/checkout@'),
     )
@@ -269,6 +283,8 @@ const runsFromDeployTag: Rule = (workflow) =>
 /** No code from the tag runs before the tag's parent and content are checked */
 const checksDeployTagFirst: Rule = (workflow) =>
   Object.entries(workflow.jobs).flatMap(([name, job]) => {
+    if (name === 'publish') return []
+
     const names = job.steps.map((step) => step.name)
     const checkout = names.indexOf('Checkout deploy tag')
 
@@ -531,6 +547,315 @@ describe.each(WORKFLOWS)('%s', (file) => {
 
     expect(rule(workflow)).toEqual([])
     expect(rule(mutated)).not.toEqual([])
+  })
+})
+
+describe('deployment evidence publication', () => {
+  const { plan, deploy, publish } = load('deploy.yml').jobs
+
+  it('only publishes when Apply and Verify both completed successfully', () => {
+    expect(publish?.needs).toEqual(['plan', 'deploy'])
+    expect(publish?.if).toBe(
+      "${{ !cancelled() && needs.plan.result == 'success' && needs.deploy.result == 'success' }}",
+    )
+    expect(findStep(deploy, 'Upload publication evidence').if).toBe(
+      "${{ success() && steps.apply.outcome == 'success' && steps.verify.outcome == 'success' }}",
+    )
+    expect(findStep(deploy, 'Verify').id).toBe('verify')
+  })
+
+  it('downloads only the producer artifact ID in this run, even on reruns', () => {
+    const downloads: Array<[Job, Job, string, string, string]> = [
+      [plan, deploy, 'plan', 'Upload approved plan', 'Download approved plan'],
+      [
+        deploy,
+        publish,
+        'deploy',
+        'Upload publication evidence',
+        'Download publication evidence',
+      ],
+    ]
+
+    for (const [
+      producer,
+      consumer,
+      name,
+      uploadName,
+      downloadName,
+    ] of downloads) {
+      const upload = findStep(producer, uploadName)
+      const download = findStep(consumer, downloadName)
+
+      expect(upload.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/)
+      expect(upload.with?.name).toContain('${{ github.run_attempt }}')
+      expect(upload.with?.overwrite).toBeUndefined()
+      expect(upload.with?.['if-no-files-found']).toBe('error')
+      expect(producer.outputs?.artifact).toBe(
+        `\${{ steps.${upload.id}.outputs.artifact-id }}`,
+      )
+      expect(download.uses).toMatch(/^actions\/download-artifact@[0-9a-f]{40}$/)
+      expect(download.with).toEqual({
+        'github-token': '${{ github.token }}',
+        'run-id': '${{ github.run_id }}',
+        'artifact-ids': `\${{ needs.${name}.outputs.artifact || '0' }}`,
+        path: expect.any(String),
+      })
+    }
+  })
+
+  it('carries the original plan bytes, not the plan written by Apply or Verify', () => {
+    const hash = findStep(plan, 'Hash the exact approved plan bytes')
+    expect(plan.outputs?.plan_sha256).toBe(
+      `\${{ steps.${hash.id}.outputs.sha256 }}`,
+    )
+    expect(hash.run).toContain('shasum -a 256 < out/plan.json')
+    expect(findStep(plan, 'Upload approved plan').with?.path).toBe(
+      'out/plan.json',
+    )
+    const verify = findStep(deploy, 'Preserve approved plan')
+    expect(deploy.steps.indexOf(verify)).toBeLessThan(
+      deploy.steps.indexOf(findStep(deploy, 'Apply')),
+    )
+    expect(verify.env).toEqual({
+      APPROVED: '${{ needs.plan.outputs.hash }}',
+      PLAN_SHA256: '${{ needs.plan.outputs.plan_sha256 }}',
+    })
+    expect(verify.run).toContain('cp "$plan" out/approved-plan.json')
+    expect(findStep(deploy, 'Upload publication evidence').with?.path).toBe(
+      'out/pins.json\nout/record.json\nout/approved-plan.json\n',
+    )
+  })
+
+  it('attests the same two immutable asset names it uploads to an existing published release', () => {
+    const stage = findStep(publish, 'Check and stage deployment evidence')
+    const attest = findStep(publish, 'Attest deployment evidence')
+    const upload = findStep(publish, 'Attach deployment evidence')
+    expect(publish.steps.indexOf(stage)).toBeLessThan(
+      publish.steps.indexOf(attest),
+    )
+    expect(publish.steps.indexOf(attest)).toBeLessThan(
+      publish.steps.indexOf(upload),
+    )
+    expect(attest.uses).toMatch(
+      /^actions\/attest-build-provenance@[0-9a-f]{40}$/,
+    )
+    expect(attest.with?.['subject-path']).toBe(
+      '${{ steps.evidence.outputs.pins }}\n${{ steps.evidence.outputs.record }}\n',
+    )
+    expect(upload.env).toMatchObject({
+      PINS: '${{ steps.evidence.outputs.pins }}',
+      RECORD: '${{ steps.evidence.outputs.record }}',
+    })
+    expect(upload.run).toContain('gh release view "$source"')
+    expect(upload.run).toContain('--json isDraft')
+    expect(upload.run).toContain(
+      'gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "$PINS" "$RECORD"',
+    )
+    expect(upload.run).not.toContain('--clobber')
+  })
+
+  it.each([
+    'no evidence prerelease exists',
+    'managed',
+    'unrelated',
+    'draft source',
+    'API failure',
+    'invalid API page',
+  ])('handles the evidence release when %s', (scenario) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-release-'))
+    const calls = path.join(root, 'calls')
+    const tag = 'deploy/v2.13.0'
+    const pins = 'pins-production-1234-2.json'
+    const record = 'record-production-1234-2.json'
+
+    try {
+      fs.writeFileSync(
+        path.join(root, 'gh'),
+        `#!/bin/bash
+printf '%s\\n' "$*" >> "$CALLS"
+case "$1/$2" in
+  release/view) printf '%s\\n' "$SOURCE_DRAFT" ;;
+  api/--paginate) printf '%s\\n' "$RELEASE_PAGES"; exit "$API_STATUS" ;;
+  release/create|release/upload) ;;
+  *) exit 99 ;;
+esac
+`,
+        { mode: 0o755 },
+      )
+      const release = {
+        tag_name: tag,
+        draft: false,
+        prerelease: true,
+        body:
+          scenario === 'managed'
+            ? 'Deployment evidence managed by the Deploy workflow.'
+            : 'Unrelated prerelease.',
+      }
+      const attach = findStep(publish, 'Attach deployment evidence')
+      const result = spawnSync(
+        'bash',
+        ['-eo', 'pipefail', '-c', attach.run ?? 'exit 99'],
+        {
+          encoding: 'utf8',
+          env: {
+            PATH: `${root}:${process.env.PATH}`,
+            CALLS: calls,
+            SOURCE_DRAFT: String(scenario === 'draft source'),
+            API_STATUS: scenario === 'API failure' ? '1' : '0',
+            RELEASE_PAGES:
+              scenario === 'invalid API page'
+                ? '{}'
+                : scenario === 'managed' || scenario === 'unrelated'
+                  ? `[]\n${JSON.stringify([release])}`
+                  : '[]',
+            GITHUB_REPOSITORY: 'test/repo',
+            VERSION: '2.13.0',
+            PINS: pins,
+            RECORD: record,
+          },
+        },
+      )
+      const writes = fs
+        .readFileSync(calls, 'utf8')
+        .split('\n')
+        .filter((line) => /^release (create|upload) /.test(line))
+      const upload = `release upload ${tag} --repo test/repo ${pins} ${record}`
+
+      if (scenario === 'no evidence prerelease exists') {
+        expect(result.status).toBe(0)
+        expect(writes).toEqual([
+          expect.stringContaining(
+            `release create ${tag} --repo test/repo --verify-tag --prerelease --latest=false`,
+          ),
+          upload,
+        ])
+      } else if (scenario === 'managed') {
+        expect(result.status).toBe(0)
+        expect(writes).toEqual([upload])
+      } else {
+        expect(result.status).toBeGreaterThan(0)
+        expect(writes).toEqual([])
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    'full evidence',
+    'missing pins.json',
+    'empty record.json',
+    'missing approved-plan.json',
+    'changed plan bytes',
+    'wrong approval hash',
+    'wrong pins chain',
+    'failed chain record',
+  ])('checks and stages %s', (scenario) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-evidence-'))
+    const evidence = path.join(root, 'evidence')
+    const output = path.join(root, 'output')
+    const approved = '0x' + '1'.repeat(64)
+    const metadata = {
+      version: '2.13.0',
+      environment: 'production',
+      manifestSha256: 'a'.repeat(64),
+      deployCommit: 'b'.repeat(40),
+      chainsFile: { sha256: 'c'.repeat(64), ref: 'd'.repeat(40) },
+    }
+    const planBytes = JSON.stringify({
+      approvable: true,
+      combinedHash: approved,
+      ...metadata,
+      chains: { '1': {} },
+    })
+
+    try {
+      fs.mkdirSync(evidence)
+      const files = {
+        'pins.json': JSON.stringify({
+          schema: 1,
+          ...metadata,
+          chains: { [scenario === 'wrong pins chain' ? '2' : '1']: {} },
+        }),
+        'record.json': JSON.stringify([
+          {
+            chainId: '1',
+            outcome: scenario === 'failed chain record' ? 'stopped' : 'done',
+          },
+        ]),
+        'approved-plan.json': planBytes,
+      }
+
+      for (const [file, contents] of Object.entries(files)) {
+        if (scenario === `missing ${file}`) continue
+
+        fs.writeFileSync(
+          path.join(evidence, file),
+          scenario === `empty ${file}` ? '' : contents,
+        )
+      }
+
+      if (scenario === 'changed plan bytes') {
+        fs.appendFileSync(path.join(evidence, 'approved-plan.json'), '\n')
+      }
+
+      const stage = findStep(publish, 'Check and stage deployment evidence')
+      const result = spawnSync(
+        'bash',
+        ['-eo', 'pipefail', '-c', stage.run ?? 'exit 99'],
+        {
+          env: {
+            PATH: process.env.PATH,
+            RUNNER_TEMP: root,
+            GITHUB_OUTPUT: output,
+            GITHUB_RUN_ID: '1234',
+            GITHUB_RUN_ATTEMPT: '2',
+            ENVIRONMENT: 'production',
+            APPROVED:
+              scenario === 'wrong approval hash'
+                ? '0x' + '2'.repeat(64)
+                : approved,
+            PLAN_SHA256: createHash('sha256').update(planBytes).digest('hex'),
+          },
+          encoding: 'utf8',
+        },
+      )
+
+      if (scenario !== 'full evidence') {
+        expect(result.status).toBe(1)
+        expect(fs.existsSync(output)).toBe(false)
+        return
+      }
+
+      const pins = path.join(evidence, 'pins-production-1234-2.json')
+      const record = path.join(evidence, 'record-production-1234-2.json')
+      expect(result.status).toBe(0)
+      expect(fs.readFileSync(output, 'utf8')).toBe(
+        `pins=${pins}\nrecord=${record}\n`,
+      )
+      expect(fs.readFileSync(pins, 'utf8')).toBe(files['pins.json'])
+      expect(fs.readFileSync(record, 'utf8')).toBe(files['record.json'])
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('grants publication permissions only to the job that handles evidence without repository code or deploy secrets', () => {
+    expect(publish.permissions).toEqual({
+      actions: 'read',
+      contents: 'write',
+      'id-token': 'write',
+      attestations: 'write',
+    })
+    expect(publish.environment).toBeUndefined()
+    expect(
+      publish.steps
+        .flatMap((step) => step.uses ?? [])
+        .map((uses) => uses.split('@')[0]),
+    ).toEqual(['actions/download-artifact', 'actions/attest-build-provenance'])
+    expect(JSON.stringify(publish)).not.toMatch(
+      /secrets\.|yarn|npm|deployer|continue-on-error/,
+    )
   })
 })
 

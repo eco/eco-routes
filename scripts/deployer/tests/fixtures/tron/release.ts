@@ -99,6 +99,7 @@ export function tronRelease(input: TronReleaseInput): LoadedRelease {
       assets: {},
     },
     manifestSha256: '0'.repeat(64),
+    protocolPins: { schema: 1, chains: {} },
     addresses: {
       schema: 1,
       version: '1.0.0',
