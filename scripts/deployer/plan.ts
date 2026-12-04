@@ -320,6 +320,16 @@ function classify(
     )
   }
 
+  if (
+    target.expectedRuntimeCodeHash !== undefined &&
+    replayed.runtimeCodeHash !== target.expectedRuntimeCodeHash
+  ) {
+    return Promise.resolve({
+      status: 'Unsupported',
+      reason: 'the replay runtime code hash differs from wiring.json',
+    })
+  }
+
   const createdMismatch = target.createdHashes.find(
     (hash, index) => replayed.created[target.created[index].address] !== hash,
   )

@@ -270,12 +270,64 @@ describeE2e('deploy on local chains', () => {
           .then((plan) => {
             expect(plan.approvable).toBe(false)
             expect(problemsOf(plan)).toEqual([
-              '10: AggregatorProver: Unsupported (depends on HyperProver, which is Foreign here and not selected)',
+              '10: AggregatorProver: Unsupported (depends on HyperProver, which is Unsupported here and not selected)',
             ])
           })
       })
     })
   })
+
+  it('rejects a CREATE3 replay with a different published runtime hash', () =>
+    startChain('10').then((chain) =>
+      makePlan(
+        inputOf(
+          withMailbox(built, '0x00000000000000000000000000000000000000bb'),
+          [chain],
+          undefined,
+          { contracts: 'Portal,HyperProver' },
+        ),
+      ).then((plan) => {
+        expect(plan.approvable).toBe(false)
+        expect(plan.chains['10'].instances[1]).toMatchObject({
+          status: 'Unsupported',
+          reason: 'the replay runtime code hash differs from wiring.json',
+        })
+      }),
+    ))
+
+  it.each(['hyperlane', 'cctp'] as const)(
+    'observes Portal without reading unselected %s',
+    (protocol) =>
+      startChain('10').then((chain) => {
+        const input = inputOf(built, [chain], undefined, {
+          contracts: 'Portal',
+        })
+        const settings = input.chainsFile.chains.production
+        const protocolPins = structuredClone(built.protocolPins)
+        if (protocol === 'cctp') {
+          const address = '0x00000000000000000000000000000000000000dd'
+          delete protocolPins.chains['10'].hyperlane
+          protocolPins.chains['10'].cctp = {
+            messageTransmitter: address,
+            tokenMessenger: address,
+            tokenMinter: address,
+            usdc: address,
+          }
+        }
+
+        return makePlan(input)
+          .then((plan) => apply(input, plan))
+          .then(() => makePlan(input))
+          .then((plan) => {
+            settings['10'].rpc = { provider: 'public', url: chain.url }
+            return observePins(plan, { ...built, protocolPins }, settings)
+          })
+          .then(({ chains }) => {
+            expect(chains['10'].instances).toHaveProperty('Portal')
+            expect(chains['10']).not.toHaveProperty(protocol)
+          })
+      }),
+  )
 
   it('plans on a chain whose blocks are smaller than any fixed replay gas limit', () => {
     return startChain('11', true, ['--gas-limit', '1000000']).then((chain) =>
@@ -298,23 +350,34 @@ describeE2e('deploy on local chains', () => {
     ))
 
   it('caps signed gas padding and ignores gas fees in a verify-only plan', () =>
-    startChain('11', true, ['--gas-limit', '350216']).then((chain) => {
+    startChain('11').then((chain) => {
       const input = inputOf(built, [chain])
+      const node = createTestClient({
+        mode: 'anvil',
+        transport: http(chain.url),
+      })
 
       return makePlan(input)
         .then((plan) => {
-          expect(
-            (BigInt(plan.chains['11'].instances[0].gasUsed) * 130n) / 100n,
-          ).toBeGreaterThan(350216n)
+          expect(statuses(plan)).toEqual({ '11': { Portal: 'New' } })
+          const gasUsed = BigInt(plan.chains['11'].instances[0].gasUsed)
+          // Mine a block that can fit actual execution but not the signed 30% padding.
+          const gasLimit = (gasUsed * 120n) / 100n
 
-          return apply(input, plan)
+          return node
+            .setBlockGasLimit({ gasLimit })
+            .then(() => node.mine({ blocks: 1 }))
+            .then(() => makePlan(input))
+            .then((constrained) => {
+              const gas = BigInt(constrained.chains['11'].instances[0].gasUsed)
+              expect(gas).toBeLessThan(gasLimit)
+              expect((gas * 130n) / 100n).toBeGreaterThan(gasLimit)
+
+              return apply(input, constrained)
+            })
         })
         .then(([record]) => {
           expect(record.outcome).toBe('done')
-          const node = createTestClient({
-            mode: 'anvil',
-            transport: http(chain.url),
-          })
 
           return node
             .setNextBlockBaseFeePerGas({ baseFeePerGas: 51_000_000_000n })

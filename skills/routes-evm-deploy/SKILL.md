@@ -103,6 +103,9 @@ gh workflow run deploy.yml --repo eco/eco-routes --ref main \
 - `apply` processes chains in list order, one signed transaction per `Deploy`. A stopped chain does not stop the others. The job ends red if any chain stopped.
 - The deploy job uploads `deploy-v<version>-production-<run>-<attempt>` with `approved-plan.json`, the fresh `plan.json`, `record.json` and redacted logs as available.
 - After successful apply, verification and pin collection, the publish job attests `pins-production-<run>-<attempt>.json` and `record-production-<run>-<attempt>.json`. It attaches them to the companion `deploy/v<version>` prerelease, never to the checksummed `v<version>` release assets.
+- `pins` records actual LayerZero delegates and the primary send/receive libraries and DVNs for each released peer EID. `blocked`, `library-missing` and `uln-unconfigured` are observations, not proof the path works. When Hyperlane uses an aggregate ISM, evidence includes its threshold and ordered member tree for an empty message.
+
+Before enabling lanes, configure and verify both directions. The release deployer starts as the LayerZero delegate, including on Tron. Revoke only after all intended paths have been verified and the operator explicitly authorizes it. Revocation is irreversible. Neither Deploy nor Verify configures or revokes paths.
 
 After the run, report per chain: outcome, each transaction hash, each instance's status in a fresh plan, and each explorer's verification. Link the attested deployment evidence if published; distinguish the approved pre-apply plan from the post-deploy observation.
 
@@ -115,13 +118,13 @@ Read [recovery.md](references/recovery.md) before any retry. It covers unknown o
 Membership and addresses come from the release, never from the chain file or a dispatch input.
 
 1. If the release does not list the instance on that chain, the change is a release change: `release/topology.json` (and `release/instances.json` for a new deployment input name), merged by pull request, then a new release. Hosting a bridge prover on a new chain changes its peers' domain tables, so the release moves them; read the `Address impact` summary.
-2. Open a pull request to `deployments/chains.json` with the chain's entry: `name`, `genesisHash` (`eth_getBlockByNumber("0x0")` from a trusted RPC), `rpc`, `confirmations`, `receiptTimeoutSeconds`, `gas` (or `tron`), `explorers` with `required` set, and the remaining per-instance deployment inputs. Hyperlane mailboxes and CCTP transmitters come from the release's `protocol-pins.json`; do not duplicate them in `deployments/chains.json`. Never invent a value: leave a chain out until every value has a source.
+2. Open a pull request to `deployments/chains.json` with the chain's entry: `name`, `genesisHash` (`eth_getBlockByNumber("0x0")` from a trusted RPC), `rpc`, `confirmations`, `receiptTimeoutSeconds`, `gas` (or `tron`), `explorers` with `required` set, and the released instances. Constructor pins come from the release, not this file. Never invent a value: leave a chain out until every value has a source.
 3. Check that CreateX is deployed at its canonical address on the chain, or, on Tron, the release's pinned `tronCreate2` factory. A plan reports a missing factory as `Unsupported`.
 4. After both merge and the release is published, dispatch with that chain in `chains` (section 4).
 
 ## 7. Cross-repository hand-off
 
-A moved EVM or Tron prover is trusted on Solana only after the SVM side deploys with this release: the SVM deploy takes `evm_version`, checks this release's `svm.version` and `svm.programIdsSha256`, and reads peers from its `service-addresses.json`. Report to the SVM operator every prover whose address changed. Services should activate addresses from `service-addresses.json` only after the fresh plan shows them `Live` and verified on every chain they use.
+A moved EVM or Tron prover is trusted on Solana only after the SVM side deploys with this release: the SVM deploy takes `evm_version`, checks the manifest's `svm.version` and `svm.programIdsSha256`, and reads peers from `svm.readiness`. Report every moved prover to the SVM operator. Services should activate addresses from `service-addresses.json` only after a fresh plan shows them `Live` and verified on every chain they use.
 
 ## What this skill never does
 

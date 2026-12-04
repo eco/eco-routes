@@ -263,7 +263,6 @@ export function checkRelease(
     throw new Error(`${dir} holds v${manifest.version}, not v${version}`)
   }
 
-  verifyDist(dir, prefix)
   checkPublished(version, run)
   checkAttestations(
     dir,
@@ -273,6 +272,7 @@ export function checkRelease(
     run,
   )
   checkDeployTag(dir, manifest, run)
+  verifyDist(dir, prefix)
 
   if (manifest.previousVersion !== null) {
     if (!previousDir) {

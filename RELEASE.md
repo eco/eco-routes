@@ -72,8 +72,8 @@ After both releases exist, deploy both sides. EVM/Tron deployment
 released `resolved-instances.json`, not operator-supplied Solana IDs. The SVM
 deploy workflow takes `evm_version`, verifies that EVM/Tron release, and
 requires its `svm.version` and `svm.programIdsSha256` to match the SVM release
-being deployed before taking peers from `service-addresses.json`. Verify both
-sides before enabling routes.
+being deployed before taking peers from the manifest's `svm.readiness`
+entries. Verify both sides before enabling routes.
 
 PR titles must follow the conventional-commit format (enforced by
 `.github/workflows/pr-title-check.yml`): the squash-merge commits decide the

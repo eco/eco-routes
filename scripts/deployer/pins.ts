@@ -1,6 +1,7 @@
 import {
   concat,
   getAddress,
+  isAddress,
   keccak256,
   pad,
   toFunctionSelector,
@@ -8,10 +9,12 @@ import {
   type Hex,
 } from 'viem'
 import { TRON_CHAIN_ID } from '../release/config'
+import { pinGroup } from '../release/protocol-pins'
 import { rpcUrl } from './chains'
+import { hyperlaneIsmPin } from './hyperlane-ism'
+import { layerZeroPins } from './layerzero-pins'
 import { describeError } from './redact'
 import { readClient } from './rpc'
-import { recordOn } from './targets'
 import type { ChainPlan, ChainSettings, LoadedRelease, Plan } from './types'
 
 type Protocols = LoadedRelease['protocolPins']['chains'][string]
@@ -48,6 +51,8 @@ interface ChainTargets {
   instances: (RuntimePin & { name: string })[]
   hyperlane?: NonNullable<Protocols['hyperlane']> & { recipient: Address }
   cctp?: Protocols['cctp']
+  ccip?: NonNullable<Protocols['ccip']> & { recipient: Address }
+  layerzero?: Parameters<typeof layerZeroPins>[1]
 }
 
 function addressWord(
@@ -248,7 +253,7 @@ function hyperlanePins(
     return Promise.all([
       externalPin(reader, actual, 'Hyperlane Mailbox'),
       readAddress(reader, actual, 'recipientIsm(address)', pad(recipient)).then(
-        (ism) => externalPin(reader, ism, 'Hyperlane effective ISM'),
+        (ism) => hyperlaneIsmPin(reader, ism, externalPin),
       ),
     ]).then(([mailboxPin, ism]) => ({ recipient, mailbox: mailboxPin, ism }))
   })
@@ -279,6 +284,47 @@ function cctpPins(
   })
 }
 
+function ccipPin(
+  reader: PinReader,
+  { router, recipient }: NonNullable<ChainTargets['ccip']>,
+) {
+  return readAddress(reader, recipient, 'ROUTER()').then((actual) => {
+    requireAddress(actual, router, 'CCIP prover router')
+
+    return externalPin(reader, actual, 'CCIP Router').then((pin) => ({
+      recipient,
+      router: pin,
+    }))
+  })
+}
+
+function layerZeroTarget({
+  address,
+  constructor: { endpoint, domainConfig },
+}: ChainPlan['instances'][number]) {
+  if (
+    typeof endpoint !== 'string' ||
+    !isAddress(endpoint) ||
+    !Array.isArray(domainConfig)
+  ) {
+    throw new Error(
+      `${address}: missing released LayerZero endpoint or domain table`,
+    )
+  }
+
+  const remoteEids = domainConfig.map(({ domain }) => {
+    const eid = Number(domain)
+
+    if (!Number.isInteger(eid) || eid <= 0 || eid > 0xffffffff) {
+      throw new Error(`${address}: invalid released LayerZero EID`)
+    }
+
+    return eid
+  })
+
+  return { endpoint, recipient: address, remoteEids }
+}
+
 export function observeChainPins(reader: PinReader, targets: ChainTargets) {
   return Promise.all([
     Promise.all(
@@ -293,10 +339,17 @@ export function observeChainPins(reader: PinReader, targets: ChainTargets) {
     ),
     targets.hyperlane && hyperlanePins(reader, targets.hyperlane),
     targets.cctp && cctpPins(reader, targets.cctp),
-  ]).then(([instances, hyperlane, cctp]) => ({
+    targets.ccip && ccipPin(reader, targets.ccip),
+    targets.layerzero &&
+      layerZeroPins(reader, targets.layerzero, (address, what) =>
+        externalPin(reader, address, what),
+      ),
+  ]).then(([instances, hyperlane, cctp, ccip, layerzero]) => ({
     instances: Object.fromEntries(instances),
     ...(hyperlane && { hyperlane }),
     ...(cctp && { cctp }),
+    ...(ccip && { ccip }),
+    ...(layerzero && { layerzero }),
   }))
 }
 
@@ -332,19 +385,36 @@ function chainTargets(chain: ChainPlan, release: LoadedRelease): ChainTargets {
   if (instances.length === 0)
     throw new Error('there are no live instances to pin')
 
+  const hyperlane = chain.instances.find(
+    ({ instance }) => pinGroup(instance) === 'hyperlane',
+  )
+  const ccip = chain.instances.find(
+    ({ instance }) => pinGroup(instance) === 'ccip',
+  )
+  // Both VMs deploy this contract, but Tron commits its endpoint via native CREATE2.
+  const layerzero = chain.instances.find(
+    ({ contract }) =>
+      contract === 'contracts/prover/LayerZeroProver.sol:LayerZeroProver',
+  )
+
   return {
     instances,
-    ...(protocols?.hyperlane && {
-      hyperlane: {
-        mailbox: protocols.hyperlane.mailbox,
-        recipient: recordOn(
-          release.addresses,
-          tron ? 'HyperProverTron' : 'HyperProver',
-          chain.chainId,
-        ).address,
-      },
-    }),
-    ...(protocols?.cctp && { cctp: protocols.cctp }),
+    ...(hyperlane &&
+      protocols?.hyperlane && {
+        hyperlane: {
+          mailbox: protocols.hyperlane.mailbox,
+          recipient: hyperlane.address,
+        },
+      }),
+    ...(protocols?.cctp &&
+      chain.instances.some(({ instance }) => pinGroup(instance) === 'cctp') && {
+        cctp: protocols.cctp,
+      }),
+    ...(ccip &&
+      protocols?.ccip && {
+        ccip: { ...protocols.ccip, recipient: ccip.address },
+      }),
+    ...(layerzero && { layerzero: layerZeroTarget(layerzero) }),
   }
 }
 

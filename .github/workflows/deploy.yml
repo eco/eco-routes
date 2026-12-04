@@ -161,6 +161,9 @@ jobs:
         with:
           version: ${{ env.FOUNDRY_VERSION }}
 
+      - name: Install the release compiler
+        run: forge build scripts/release/RuntimeCode.s.sol
+
       # A draft is invisible to this token. `check` verifies every file, the previous
       # release's too.
       - name: Download the release
@@ -285,6 +288,9 @@ jobs:
         uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
           version: ${{ env.FOUNDRY_VERSION }}
+
+      - name: Install the release compiler
+        run: forge build scripts/release/RuntimeCode.s.sol
 
       # Downloaded again: the plan hash covers the manifest, so a release changed since the
       # plan job stops the gate.

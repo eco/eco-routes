@@ -1,4 +1,5 @@
 import {
+  encodeAbiParameters,
   keccak256,
   pad,
   toFunctionSelector,
@@ -58,6 +59,8 @@ function reader() {
     [`${recipient}:${toFunctionSelector('MAILBOX()')}`]: pad(mailbox),
     [`${mailbox}:${toFunctionSelector('recipientIsm(address)')}${pad(recipient).slice(2)}`]:
       pad(ism),
+    [`${ism}:${toFunctionSelector('moduleType()')}`]: pad('0x05'),
+    [`${beacon}:${toFunctionSelector('moduleType()')}`]: pad('0x05'),
     [`${beacon}:${toFunctionSelector('implementation()')}`]:
       pad(implementation),
     [`${messenger}:${toFunctionSelector('localMessageTransmitter()')}`]:
@@ -176,12 +179,20 @@ it('refuses a failed ISM read instead of guessing the default', () => {
 })
 
 it('pins the embedded implementation of an ERC-3448 aggregation ISM', () => {
-  const { rpc, code } = reader()
+  const { rpc, code, calls } = reader()
   const metadata = pad('0x04').slice(2)
   const length = pad('0x20').slice(2)
   const proxyCode =
     `0x363d3d373d3d3d3d60368038038091363936013d73${implementation.slice(2)}5af43d3d93803e603457fd5bf3${metadata}${length}` as const
   code[ism] = proxyCode
+  calls[`${ism}:${toFunctionSelector('moduleType()')}`] = pad('0x02')
+  const data = encodeAbiParameters([{ type: 'bytes' }], ['0x'])
+  calls[
+    `${ism}:${toFunctionSelector('modulesAndThreshold(bytes)')}${data.slice(2)}`
+  ] = encodeAbiParameters(
+    [{ type: 'address[]' }, { type: 'uint8' }],
+    [[beacon], 1],
+  )
 
   return expect(
     observeChainPins(rpc, { instances, hyperlane: { mailbox, recipient } }),
@@ -196,7 +207,22 @@ it('pins the embedded implementation of an ERC-3448 aggregation ISM', () => {
             runtimeCodeHash: keccak256(raw),
           },
         },
+        aggregation: { threshold: 1, members: [{ address: beacon }] },
       },
     },
   })
+})
+
+it('records the actual router for a selected CCIP prover and rejects a different release pin', async () => {
+  const { rpc, calls } = reader()
+  calls[`${recipient}:${toFunctionSelector('ROUTER()')}`] = pad(beacon)
+
+  await expect(
+    observeChainPins(rpc, { instances, ccip: { recipient, router: beacon } }),
+  ).resolves.toMatchObject({
+    ccip: { router: { address: beacon, runtimeCodeHash: keccak256(raw) } },
+  })
+  await expect(
+    observeChainPins(rpc, { instances, ccip: { recipient, router: mailbox } }),
+  ).rejects.toThrow('CCIP prover router')
 })

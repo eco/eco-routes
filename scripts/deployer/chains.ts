@@ -7,7 +7,7 @@ import { createHash } from 'crypto'
 import * as fs from 'fs'
 import { isAddress, type Address } from 'viem'
 import { TRON_CHAIN_ID } from '../release/config'
-import { pinnedInput } from './targets'
+import { pinnedInputs } from '../release/protocol-pins'
 import {
   CHAINS_FILE_SCHEMA,
   EXPLORER_TYPES,
@@ -188,14 +188,14 @@ function contractProblems(
         const inputs = contracts[name]
         const at = `${where}.contracts.${name}`
         if (!isObject(inputs)) return [`${at} must be an object`]
-        const pin = pinnedInput(release, name, chainId)
+        const fixed = pinnedInputs(release.protocolPins, chainId, name)
 
         return [
           ...keyProblems(
             at,
             inputs,
             (release.config.production[name].deployArgs ?? []).filter(
-              (input) => input !== pin?.key,
+              (input) => !Object.prototype.hasOwnProperty.call(fixed, input),
             ),
           ),
           ...Object.entries(inputs)

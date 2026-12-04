@@ -59,9 +59,8 @@ export function removeScratch(): void {
 }
 
 /**
- * The fixture project, changed to look like production where it matters: the
- * Portal creates its Vault and Executor, HyperProver's Solana peer is fixed,
- * and HyperProver rejects a sentinel mailbox to exercise replay reverts.
+ * The release fixture already creates Portal's Vault and Executor. Add a
+ * fixed HyperProver peer and a sentinel mailbox to exercise replay reverts.
  */
 export function checkout(edit?: (root: string) => void): string {
   const root = tempDir('deployer-release-')
@@ -71,16 +70,6 @@ export function checkout(edit?: (root: string) => void): string {
   }
 
   fs.cpSync(FIXTURE, root, { recursive: true })
-  replace(
-    'contracts/Portal.sol',
-    'import {IPortal} from "./IPortal.sol";',
-    'import {IPortal} from "./IPortal.sol";\nimport {Executor} from "./Executor.sol";\nimport {Vault} from "./vault/Vault.sol";',
-  )
-  replace(
-    'contracts/Portal.sol',
-    'NATIVE_ERC20 = nativeErc20;',
-    'NATIVE_ERC20 = nativeErc20;\n        new Vault();\n        new Executor();',
-  )
   replace(
     'contracts/HyperProver.sol',
     'MAILBOX = mailbox;',

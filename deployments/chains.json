@@ -31,18 +31,12 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x1a44076050125825900e736c501f859c50fE728c"
-        },
-        "CCIPProver": {
-          "router": "0x80226fc0Ee2b096224EeAc085Bb9a8cba1146f7D"
-        },
+        "LayerZeroProver": {},
+        "CCIPProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -77,15 +71,11 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x1a44076050125825900e736c501f859c50fE728c"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -115,14 +105,10 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x1a44076050125825900e736c501f859c50fE728c"
-        },
+        "LayerZeroProver": {},
         "AggregatorProver": {}
       }
     },
@@ -156,15 +142,11 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x6F475642a6e85809B1c36Fa62763669b1b48DD5B"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -199,15 +181,11 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000001010"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x1a44076050125825900e736c501f859c50fE728c"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -237,15 +215,11 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x6F475642a6e85809B1c36Fa62763669b1b48DD5B"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -275,14 +249,10 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x6F475642a6e85809B1c36Fa62763669b1b48DD5B"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -317,15 +287,11 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x6F475642a6e85809B1c36Fa62763669b1b48DD5B"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -355,15 +321,11 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x3A73033C0b1407574C76BdBAc67f126f6b4a9AA9"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -394,14 +356,10 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
-        "CCIPProver": {
-          "router": "0x46527571D5D1B68eE7Eb60B18A32e6C60DcEAf99"
-        },
+        "CCIPProver": {},
         "AggregatorProver": {}
       }
     },
@@ -435,14 +393,10 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x6F475642a6e85809B1c36Fa62763669b1b48DD5B"
-        },
+        "LayerZeroProver": {},
         "AggregatorProver": {}
       }
     },
@@ -476,15 +430,11 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x3600000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x6F475642a6e85809B1c36Fa62763669b1b48DD5B"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -519,18 +469,12 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x1a44076050125825900e736c501f859c50fE728c"
-        },
-        "CCIPProver": {
-          "router": "0x881e3A65B4d4a04dD529061dd0071cf975F58bCD"
-        },
+        "LayerZeroProver": {},
+        "CCIPProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -560,15 +504,11 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x6F475642a6e85809B1c36Fa62763669b1b48DD5B"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -589,14 +529,10 @@
       },
       "explorers": [],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0xC8CB2Dfb4E970e66cC1566703CdcD25A3E7cB9C0"
-        },
+        "LayerZeroProver": {},
         "AggregatorProver": {}
       }
     },
@@ -630,15 +566,11 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
         "HyperProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x1a44076050125825900e736c501f859c50fE728c"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }
@@ -673,14 +605,10 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x471EcE3750Da237f93B8E339c536989b8978a438"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0x1a44076050125825900e736c501f859c50fE728c"
-        },
+        "LayerZeroProver": {},
         "AggregatorProver": {}
       }
     },
@@ -710,14 +638,10 @@
         }
       ],
       "contracts": {
-        "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
-        },
+        "Portal": {},
         "IntentChainer": {},
         "LocalProver": {},
-        "LayerZeroProver": {
-          "endpoint": "0xca29f3A6f966Cb2fc0dE625F8f325c0C46dbE958"
-        },
+        "LayerZeroProver": {},
         "CCTPProver": {},
         "AggregatorProver": {}
       }

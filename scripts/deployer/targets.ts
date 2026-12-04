@@ -24,6 +24,7 @@ import {
   type AddressesFile,
   type InstanceRecord,
 } from '../release/derive'
+import { pinnedInputs } from '../release/protocol-pins'
 import type { ChainSettings, Created, LoadedRelease } from './types'
 
 type PortalCreation = keyof typeof PORTAL_CREATES
@@ -46,6 +47,7 @@ export interface Target {
   dependencies: string[]
   /** The CreateX call that creates it */
   call: { to: Address; data: Hex }
+  expectedRuntimeCodeHash?: Hex
   /** Contracts its constructor creates, with the hash wiring.json publishes */
   created: Omit<Created, 'runtimeCodeHash'>[]
   createdHashes: Hex[]
@@ -91,31 +93,17 @@ function argumentsOn(
   }
 }
 
-/** The constructor input owned by the release rather than the chain file. */
-export function pinnedInput(
-  release: LoadedRelease,
-  name: string,
-  chain: string,
-): { key: string; value: Address | undefined } | undefined {
-  const pins = release.protocolPins.chains[chain]
-  switch (name) {
-    case 'HyperProver':
-      return { key: 'mailbox', value: pins?.hyperlane?.mailbox }
-    case 'CCTPProver':
-      return { key: 'transmitter', value: pins?.cctp?.messageTransmitter }
-  }
-}
-
 interface WiredContract {
+  runtimeCodeHash?: Hex
   creates?: Record<string, { address: Address; runtimeCodeHash: Hex }>
 }
 
-/** What wiring.json says the instance's constructor creates on this chain */
-function createdBy(
+/** Runtime evidence published for this instance and its constructor's children. */
+function wiringOf(
   release: LoadedRelease,
   name: string,
   chain: string,
-): { created: Target['created']; hashes: Hex[] } {
+): Pick<Target, 'expectedRuntimeCodeHash' | 'created' | 'createdHashes'> {
   const wiring = JSON.parse(
     fs.readFileSync(path.join(release.dir, 'wiring.json'), 'utf8'),
   )
@@ -126,11 +114,12 @@ function createdBy(
   )
 
   return {
+    expectedRuntimeCodeHash: wired?.runtimeCodeHash,
     created: creates.map(([creation, { address }]) => ({
       contract: PORTAL_CREATES[creation].contract,
       address,
     })),
-    hashes: creates.map(([, { runtimeCodeHash }]) => runtimeCodeHash),
+    createdHashes: creates.map(([, { runtimeCodeHash }]) => runtimeCodeHash),
   }
 }
 
@@ -162,24 +151,19 @@ export function targetOf(
   const record = recordOn(release.addresses, name, chain)
   const { abi, bytecode } = release.artifacts[instance.contract]
   const args = argumentsOn(release, name, chain)
-  const pin = pinnedInput(release, name, chain)
-  const inputs = settings.contracts[name] ?? {}
-  if (pin && pin.value === undefined) {
-    throw new Error(
-      `${name} on chain ${chain}: missing release pin for ${pin.key}`,
-    )
-  }
   const context = {
     addresses: addressesOn(release, chain),
     self: record.address,
-    inputs:
-      pin?.value === undefined ? inputs : { ...inputs, [pin.key]: pin.value },
+    inputs: {
+      ...settings.contracts[name],
+      ...pinnedInputs(release.protocolPins, chain, name),
+    },
     chainId: Number(chain),
   }
   const constructorArgs = encodeArgs(constructorInputs(abi), args, context)
   const initCode = concat([bytecode.object, constructorArgs])
   const initCodeHash = keccak256(initCode)
-  const { created, hashes } = createdBy(release, name, chain)
+  const wiring = wiringOf(release, name, chain)
 
   if (record.kind === 'tron-create2') {
     throw new Error(`${name} is a Tron instance; the Tron deployer handles it`)
@@ -220,7 +204,6 @@ export function targetOf(
         args: [record.salt, initCode],
       }),
     },
-    created,
-    createdHashes: hashes,
+    ...wiring,
   }
 }

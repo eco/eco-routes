@@ -91,7 +91,7 @@ describe('the chain file and the selection', () => {
           ...built.config.production,
           Portal: {
             ...built.config.production.Portal,
-            deployArgs: ['nativeErc20'],
+            deployArgs: ['nativeErc20', 'delegate'],
           },
         },
       },
@@ -99,17 +99,17 @@ describe('the chain file and the selection', () => {
     const file = valid()
     expect(chainsFileProblems(file, operational, 'production', ['10'])).toEqual(
       [
-        'chains.json production.10.contracts.Portal: missing nativeErc20',
-        'chains.json production.11.contracts.Portal: missing nativeErc20',
+        'chains.json production.10.contracts.Portal: missing delegate',
+        'chains.json production.11.contracts.Portal: missing delegate',
       ],
     )
-    file.production['10'].contracts.Portal.nativeErc20 =
+    file.production['10'].contracts.Portal.delegate =
       built.addresses.production.HyperProver.address
-    file.production['11'].contracts.Portal.nativeErc20 =
+    file.production['11'].contracts.Portal.delegate =
       '0x00000000000000000000000000000000000000aa'
     expect(chainsFileProblems(file, operational, 'production', ['10'])).toEqual(
       [
-        'chains.json production.10.contracts.Portal.nativeErc20 is an address of this release; the chain file holds only external inputs',
+        'chains.json production.10.contracts.Portal.delegate is an address of this release; the chain file holds only external inputs',
       ],
     )
   })

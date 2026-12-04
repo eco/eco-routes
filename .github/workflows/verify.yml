@@ -149,6 +149,9 @@ jobs:
         with:
           version: ${{ env.FOUNDRY_VERSION }}
 
+      - name: Install the release compiler
+        run: forge build scripts/release/RuntimeCode.s.sol
+
       - name: Download the release
         env:
           GH_TOKEN: ${{ github.token }}
