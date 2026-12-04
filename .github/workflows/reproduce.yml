@@ -1,0 +1,85 @@
+name: Reproduce release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release to rebuild and compare, for example v2.13.0"
+        type: string
+        required: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Validate the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag must look like v2.13.0"
+            exit 1
+          fi
+
+      # refs/tags, so that a branch of the same name cannot stand in for the release.
+      - name: Checkout the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0 # the deploy tags of this release and the one before it
+
+      # A release is rebuilt with the Foundry that built it. That is the pin in the
+      # release's own release.yml, not the one on the branch this workflow runs from.
+      - name: Read the release's Foundry version
+        id: pin
+        run: |
+          foundry=$(sed -n 's/^  FOUNDRY_VERSION: "\(.*\)"$/\1/p' .github/workflows/release.yml)
+          test -n "$foundry"
+          echo "foundry=${foundry}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ steps.pin.outputs.foundry }}
+
+      # Runs the release build again from the release commit and requires every published
+      # asset, and the source tagged deploy/<tag>, to be byte for byte what it produces. The
+      # deployer is public once released, so no key is needed here.
+      - name: Rebuild and compare
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$TAG" --dir "$RUNNER_TEMP/released"
+          manifest="$RUNNER_TEMP/released/release-manifest.json"
+          test "$(jq -r .source.commit "$manifest")" = "$(git rev-parse HEAD)"
+          previous=()
+          before=$(jq -r '.previousVersion // empty' "$manifest")
+          if [ -n "$before" ]; then
+            git show "deploy/v${before}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
+            previous=(--previous "$RUNNER_TEMP/previous-addresses.json")
+          fi
+          svm_sha256=$(jq -er '.svm.programIdsSha256 | select(test("^[0-9a-f]{64}$"))' "$manifest")
+          yarn release:build --version "${TAG#v}" --commit "$(git rev-parse HEAD)" \
+            --deployer "$(jq -r .deployer "$manifest")" "${previous[@]}" \
+            --svm-sha256 "$svm_sha256" --summary "$GITHUB_STEP_SUMMARY"
+          diff -r dist "$RUNNER_TEMP/released"
+          git add contracts release/addresses.json
+          test "$(git write-tree)" = "$(git rev-parse "deploy/${TAG}^{tree}")"
+          test "$(git rev-parse "deploy/${TAG}^")" = "$(git rev-parse HEAD)"
+          echo "Every asset of ${TAG} and the source at deploy/${TAG} were reproduced." >> "$GITHUB_STEP_SUMMARY"

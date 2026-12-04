@@ -10,12 +10,6 @@
         }
       }
     ],
-    "@semantic-release/release-notes-generator",
-    [
-      "@semantic-release/exec",
-      {
-        "verifyReleaseCmd": "printf '%s' \"${nextRelease.version}\" > .release-next-version"
-      }
-    ]
+    "@semantic-release/release-notes-generator"
   ]
 }

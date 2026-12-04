@@ -1,0 +1,514 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Compute the version and every address and build every asset, but publish nothing"
+        type: boolean
+        default: true
+      commit:
+        description: "Only when publishing: the full commit SHA of the dry run that was reviewed"
+        type: string
+        default: ""
+      digest:
+        description: "Only when publishing: the release candidate digest from the reviewed dry run"
+        type: string
+        default: ""
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # forge of this Foundry release builds the released bytecode. solc and its settings are
+  # pinned in foundry.toml and asserted by scripts/release/build.ts. Changing either can
+  # change bytecode, which moves every affected address.
+  FOUNDRY_VERSION: "v1.5.1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # semantic-release and the previous deploy tag need history and tags
+          persist-credentials: false
+
+      - name: Check the reviewed commit
+        if: ${{ !inputs.dry_run }}
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ "$COMMIT" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Use the full commit SHA from the reviewed dry run."
+            exit 1
+          fi
+          remote_commit=$(git ls-remote origin "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref { print $1 }')
+          if [ "$remote_commit" != "$COMMIT" ]; then
+            echo "::error::Remote branch moved. Review a fresh dry run."
+            exit 1
+          fi
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - name: Compute next version
+        id: plan
+        run: |
+          mkdir -p "$RUNNER_TEMP/candidate"
+          git fetch --no-tags origin '+refs/notes/*:refs/notes/*'
+          node scripts/release/plan.mjs
+
+      - name: Summarize no release
+        if: steps.plan.outputs.version == ''
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" != true ]; then
+            echo "::error::No new release to publish. If resuming, use Re-run failed jobs on the original run."
+            exit 1
+          fi
+          echo "## No release: no releasable commits since the last tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preflight
+        if: steps.plan.outputs.version != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          LAST: ${{ steps.plan.outputs.previous }}
+        run: |
+          forge --version | grep -F "Version: ${FOUNDRY_VERSION#v}"
+          # Without a release of 2.12.0 or later behind it, the version was computed from
+          # the legacy v1.x tags.
+          if [ "$(printf '%s\n' 2.12.0 "$LAST" | sort -V | head -1)" != 2.12.0 ]; then
+            echo "::error::The last release found is '${LAST}'. A release needs v2.12.0 or later reachable from this branch."
+            exit 1
+          fi
+          # semantic-release only sees tags reachable from this branch. A tag for this
+          # version anywhere else means the version is taken.
+          ref="refs/tags/v${VERSION}"
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "${VERSION%.*}" = "${LAST%.*}" ]; then
+            owner_ref="refs/heads/releases/${LAST%.*}.x"
+            refs=$(git ls-remote origin "$ref" "$owner_ref")
+            if awk -v ref="$owner_ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$refs"; then
+              echo "::error::${owner_ref#refs/heads/} owns patches on this line. Release the fix there."
+              exit 1
+            fi
+          else
+            refs=$(git ls-remote origin "$ref")
+          fi
+          existing=$(awk -v ref="$ref" '$2 == ref { print $1 }' <<< "$refs")
+          if [ -n "$existing" ]; then
+            echo "::error::Tag v${VERSION} already exists and is not part of this branch's history."
+            exit 1
+          fi
+
+      # An instance keeps its address when nothing about it changed since the previous
+      # release, whose addresses are in that release's deploy tag. Before the first pipeline
+      # release there is no deploy tag and every instance is new. A missing tag later would
+      # silently move every address, so that fails. This version's own deploy tag does not
+      # count: a run that failed after pushing it is run again.
+      - name: Load the previous release's addresses
+        if: steps.plan.outputs.version != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          LAST: ${{ steps.plan.outputs.previous }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/deploy/v${LAST}" > /dev/null; then
+            git show "deploy/v${LAST}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
+            test "$(jq -er .version "$RUNNER_TEMP/previous-addresses.json")" = "$LAST"
+          elif [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Maintenance releases need the pipeline baseline deploy/v${LAST}."
+            exit 1
+          elif [ -n "$(git for-each-ref --exclude="refs/tags/deploy/v${VERSION}" 'refs/tags/deploy/v*')" ]; then
+            echo "::error::deploy/v${LAST} does not exist, but other deploy tags do."
+            exit 1
+          fi
+          if [ ! -s "$RUNNER_TEMP/previous-addresses.json" ] && [ "$LAST" != 2.12.0 ]; then
+            echo "::error::Only the legacy v2.12.0 cutover can release without a deploy baseline."
+            exit 1
+          fi
+
+      # Stamps the working tree: each contract gets its version, the changed ones this
+      # release's, and release/addresses.json is written. main never sees that tree; it
+      # reaches git only through the deploy/v<version> tag.
+      - name: Build the release
+        if: steps.plan.outputs.version != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          DEPLOYER: ${{ vars.DEPLOYER_ADDRESS }}
+        run: |
+          previous=()
+          if [ -s "$RUNNER_TEMP/previous-addresses.json" ]; then
+            previous=(--previous "$RUNNER_TEMP/previous-addresses.json")
+          fi
+          yarn release:build --version "$VERSION" --commit "$(git rev-parse HEAD)" \
+            --deployer "$DEPLOYER" "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY" \
+            --svm-evidence-dir "$RUNNER_TEMP/candidate"
+          git add -- contracts release/addresses.json
+          git diff --cached --binary HEAD -- contracts release/addresses.json > "$RUNNER_TEMP/candidate/stamped.patch"
+          mv dist "$RUNNER_TEMP/candidate/"
+
+      - name: Check Solana peer compatibility
+        if: steps.plan.outputs.version != ''
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: |
+          if [ ! -f "$RUNNER_TEMP/candidate/svm-program-ids.json" ]; then
+            echo "::error::Set svmVersion in release/instances.json before releasing."
+            exit 1
+          fi
+          node scripts/release/svm-ready.cjs "$RUNNER_TEMP/candidate" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check occupied pin baselines
+        if: steps.plan.outputs.version != ''
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: |
+          previous=()
+          if [ -s "$RUNNER_TEMP/previous-addresses.json" ]; then
+            previous=("$RUNNER_TEMP/previous-addresses.json")
+          fi
+          node scripts/release/pin-baselines.cjs "$RUNNER_TEMP/candidate" "${previous[@]}"
+
+      - name: Summarize the release candidate
+        if: steps.plan.outputs.version != ''
+        working-directory: ${{ runner.temp }}/candidate
+        run: |
+          digest=$(sha256sum dist/SHA256SUMS stamped.patch | sha256sum | cut -d ' ' -f1)
+          deployer=$(jq -er .deployer dist/release-manifest.json)
+          printf "\nDeployer: \`%s\`\n\nCommit: \`%s\`\n\nRelease candidate digest: \`%s\`\n" \
+            "$deployer" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release candidate
+        id: upload
+        if: steps.plan.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-v${{ steps.plan.outputs.version }}-${{ inputs.dry_run && 'dry-run' || 'publish' }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ !inputs.dry_run && needs.build.outputs.version != '' }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      LAST: ${{ needs.build.outputs.previous }}
+    steps:
+      - name: Checkout the reviewed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download release candidate
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          # Use the run's REST artifact list across attempts.
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.run_id }}
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Verify the reviewed candidate
+        env:
+          REVIEW_DIGEST: ${{ inputs.digest }}
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          digest=$(sha256sum dist/SHA256SUMS stamped.patch | sha256sum | cut -d ' ' -f1)
+          if [ "$digest" != "$REVIEW_DIGEST" ]; then
+            echo "::error::Release candidate changed. Review a fresh dry run."
+            exit 1
+          fi
+          cd dist
+          sha256sum --strict --check SHA256SUMS
+          shopt -s dotglob
+          diff -u <(awk '{print $2}' SHA256SUMS | sort) <(printf '%s\n' * | grep -vxF SHA256SUMS | sort)
+          test ! -e svm-program-ids.json
+          jq -er '.svm.programIdsSha256 | select(test("^[0-9a-f]{64}$"))' release-manifest.json \
+            | awk '{print $0 "  ../svm-program-ids.json"}' | sha256sum --strict --check -
+
+      - name: Configure Git authentication
+        run: gh auth setup-git --hostname github.com --force
+
+      - name: Recheck the publish ref
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$LAST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          manifest="$RUNNER_TEMP/candidate/dist/release-manifest.json"
+          test "$(jq -er .version "$manifest")" = "$VERSION"
+          previous=$(jq -r '.previousVersion // ""' "$manifest")
+          if [ -n "$previous" ]; then
+            test "$previous" = "$LAST"
+          fi
+          head=$(git rev-parse HEAD)
+          test "$(jq -er .source.commit "$manifest")" = "$head"
+          version_ref="refs/tags/v${VERSION}"
+          deploy_ref="refs/tags/deploy/v${VERSION}"
+          # ls-remote matches ref-name tails; accept only the complete ref name.
+          refs=$(git ls-remote origin "$version_ref" "$deploy_ref" "$GITHUB_REF")
+          existing=$(awk -v ref="$version_ref" '$2 == ref { print $1 }' <<< "$refs")
+          if [ -n "$existing" ]; then
+            deploy=$(awk -v ref="$deploy_ref" '$2 == ref { print $1 }' <<< "$refs")
+            if [ "$existing" != "$head" ] || [ -z "$deploy" ]; then
+              echo "::error::v${VERSION} conflicts with the reviewed release."
+              exit 1
+            fi
+          else
+            remote_commit=$(awk -v ref="$GITHUB_REF" '$2 == ref { print $1 }' <<< "$refs")
+            if [ "$remote_commit" != "$head" ]; then
+              echo "::error::Remote branch moved during approval. Review a fresh dry run."
+              exit 1
+            fi
+            if [ "$GITHUB_REF" = refs/heads/main ] && [ "${VERSION%.*}" = "${LAST%.*}" ]; then
+              owner_ref="refs/heads/releases/${LAST%.*}.x"
+              owners=$(git ls-remote origin "$owner_ref")
+              if awk -v ref="$owner_ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$owners"; then
+                echo "::error::${owner_ref#refs/heads/} now owns patches on this line. Release the fix there."
+                exit 1
+              fi
+            fi
+          fi
+
+      - name: Recheck Solana peers after approval
+        id: svm_recheck
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: |
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | [.tag_name, .draft] | @tsv')
+          draft=$(awk -F '\t' -v tag="v${VERSION}" '$1 == tag { print $2 }' <<< "$releases")
+          case "$draft" in
+            false) echo "read_only=true" >> "$GITHUB_OUTPUT" ;;
+            ''|true)
+              env -u GH_TOKEN node scripts/release/svm-ready.cjs "$RUNNER_TEMP/candidate" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "read_only=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo "::error::Unexpected release state for v${VERSION}"; exit 1 ;;
+          esac
+
+      - name: Setup Foundry for pin recheck
+        if: steps.svm_recheck.outputs.read_only == 'false'
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+          cache: false
+
+      - name: Recheck occupied pin baselines after approval
+        if: steps.svm_recheck.outputs.read_only == 'false'
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: |
+          manifest="$RUNNER_TEMP/candidate/dist/release-manifest.json"
+          previous=$(jq -r '.previousVersion // empty' "$manifest")
+          baseline=()
+          if [ -n "$previous" ]; then
+            git show "refs/tags/deploy/v${previous}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
+            test "$(jq -er .version "$RUNNER_TEMP/previous-addresses.json")" = "$previous"
+            baseline=("$RUNNER_TEMP/previous-addresses.json")
+          fi
+          node scripts/release/pin-baselines.cjs "$RUNNER_TEMP/candidate" "${baseline[@]}"
+
+      # A promotion must not leave the previous line without a branch if freezing fails.
+      - name: Create the maintenance branch
+        if: steps.svm_recheck.outputs.read_only == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ] || [ "${LAST%.*}" = "${VERSION%.*}" ]; then
+            exit 0
+          fi
+          previous=$(jq -r '.previousVersion // ""' "$RUNNER_TEMP/candidate/dist/release-manifest.json")
+          if [ -z "$previous" ]; then
+            if [ "$LAST" != 2.12.0 ]; then
+              echo "::error::No pipeline baseline for v${LAST}; cannot freeze the previous line."
+              exit 1
+            fi
+            echo "::notice::The legacy v2.12.0 release has no pipeline baseline; no maintenance branch is needed for cutover."
+            exit 0
+          fi
+          ref="refs/heads/releases/${previous%.*}.x"
+          refs=$(git ls-remote origin "$ref")
+          if awk -v ref="$ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$refs"; then
+            exit 0
+          fi
+          # The highest published patch may not be reachable from main.
+          tag=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | awk -F. -v line="v${previous%.*}" '$1 "." $2 == line && NF == 3 && $3 ~ /^(0|[1-9][0-9]*)$/' \
+            | sort -t. -k3,3n | tail -n1)
+          if [ -z "$tag" ]; then
+            echo "::error::No published stable release for ${ref#refs/heads/}; cannot freeze the previous line."
+            exit 1
+          fi
+          source_ref="refs/tags/${tag}"
+          deploy_ref="refs/tags/deploy/${tag}"
+          git fetch --no-tags origin "${source_ref}:${source_ref}" "${deploy_ref}:${deploy_ref}"
+          commit=$(git rev-parse "${source_ref}^{commit}")
+          deploy_parent=$(git rev-parse "${deploy_ref}^")
+          deploy_version=$(git show "${deploy_ref}:release/addresses.json" | jq -er .version)
+          if [ "$deploy_parent" != "$commit" ] || [ "$deploy_version" != "${tag#v}" ]; then
+            echo "::error::deploy/${tag} does not match the published source and addresses for ${tag}."
+            exit 1
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$commit" --jq .ref
+
+      - name: Tag the stamped source
+        env:
+          READ_ONLY: ${{ steps.svm_recheck.outputs.read_only }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git apply --index --include='contracts/**' --include='release/addresses.json' "$RUNNER_TEMP/candidate/stamped.patch"
+          cmp release/addresses.json "$RUNNER_TEMP/candidate/dist/addresses.json"
+          commit=$(git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit-tree "$(git write-tree)" -p HEAD -m "chore: versions and addresses for v${VERSION}")
+          tag="deploy/v${VERSION}"
+          ref="refs/tags/${tag}"
+          existing=$(git ls-remote origin "$ref" | awk -v ref="$ref" '$2 == ref { print $1 }')
+          if [ -n "$existing" ]; then
+            git fetch --no-tags origin "refs/tags/${tag}"
+            test "$(git rev-parse "FETCH_HEAD^{tree}")" = "$(git rev-parse "${commit}^{tree}")"
+            test "$(git rev-parse "FETCH_HEAD^")" = "$(git rev-parse HEAD)"
+          elif [ "$READ_ONLY" = true ]; then
+            echo "::error::The published release is missing ${ref}."
+            exit 1
+          else
+            git push origin "${commit}:refs/tags/${tag}"
+          fi
+
+      - name: Attest the release assets
+        if: steps.svm_recheck.outputs.read_only == 'false'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/candidate/dist/*
+
+      - name: Resume and publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          READ_ONLY: ${{ steps.svm_recheck.outputs.read_only }}
+        run: |
+          tag="v${VERSION}"
+          candidate="$RUNNER_TEMP/candidate"
+          downloaded="$RUNNER_TEMP/released"
+          # A successful list distinguishes a missing release from an API error.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | [.tag_name, .draft, .prerelease] | @tsv')
+          draft=$(awk -F '\t' -v tag="$tag" '$1 == tag { print $2 }' <<< "$releases")
+          if [ "$READ_ONLY" = true ] && [ "$draft" != false ]; then
+            echo "::error::Release $tag changed during verification."
+            exit 1
+          fi
+          case "$draft" in
+            '')
+              existing=
+              if [ "$GITHUB_REF" = refs/heads/main ] && [ "${VERSION%.*}" = "${LAST%.*}" ]; then
+                owner_ref="refs/heads/releases/${LAST%.*}.x"
+                version_ref="refs/tags/${tag}"
+                refs=$(git ls-remote origin "$version_ref" "$owner_ref")
+                existing=$(awk -v ref="$version_ref" '$2 == ref { print $1 }' <<< "$refs")
+                if [ -n "$existing" ]; then
+                  # The stamped deploy tag has already been verified.
+                  test "$existing" = "$(git rev-parse HEAD)"
+                elif awk -v ref="$owner_ref" '$2 == ref { found = 1 } END { exit !found }' <<< "$refs"; then
+                  echo "::error::${owner_ref#refs/heads/} now owns patches on this line. Release the fix there."
+                  exit 1
+                fi
+              fi
+              if [ -z "$existing" ]; then
+                git push origin "HEAD:refs/tags/${tag}"
+              fi
+              gh release create "$tag" --draft --verify-tag --notes-file "$candidate/notes.md"
+              draft=true
+              ;;
+            true|false)
+              ref="refs/tags/${tag}"
+              existing=$(git ls-remote origin "$ref" | awk -v ref="$ref" '$2 == ref { print $1 }')
+              if [ "$existing" != "$(git rev-parse HEAD)" ]; then
+                echo "::error::Release $tag has no matching source tag for the reviewed commit."
+                exit 1
+              fi
+              ;;
+            *) echo "::error::Multiple releases for $tag"; exit 1 ;;
+          esac
+
+          count=$(gh release view "$tag" --json assets --jq '.assets | length')
+          mkdir "$downloaded"
+          if [ "$count" -gt 0 ]; then
+            gh release download "$tag" --dir "$downloaded"
+          fi
+          if [ "$draft" = false ]; then
+            diff -r "$candidate/dist" "$downloaded"
+            exit
+          fi
+
+          shopt -s nullglob dotglob
+          for file in "$downloaded"/*; do
+            cmp "$file" "$candidate/dist/${file##*/}"
+          done
+          missing=()
+          for file in "$candidate"/dist/*; do
+            if [ ! -e "$downloaded/${file##*/}" ]; then
+              missing+=("$file")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            gh release upload "$tag" "${missing[@]}"
+            downloaded=$(mktemp -d "$RUNNER_TEMP/released.XXXXXX")
+            gh release download "$tag" --dir "$downloaded"
+          fi
+          diff -r "$candidate/dist" "$downloaded"
+          latest=(--latest=true)
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            main_tag=$(git tag --merged refs/remotes/origin/main --sort=-version:refname --list 'v*' \
+              | awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ && !found { print; found=1 }')
+            if [ "${tag%.*}" != "${main_tag%.*}" ]; then
+              latest=(--latest=false)
+            fi
+          fi
+          if [ "${latest[0]}" = --latest=true ]; then
+            # An original run can resume its draft after a newer version has published.
+            highest=$({
+              printf '%s\n' "$tag"
+              awk -F '\t' '$2 == "false" && $3 == "false" && $1 ~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ { print $1 }' <<< "$releases"
+            } | sort -V | tail -n1)
+            if [ "$highest" != "$tag" ]; then
+              latest=(--latest=false)
+            fi
+          fi
+          gh release edit "$tag" --draft=false "${latest[@]}"

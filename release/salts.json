@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "production": {
+    "Portal": { "salt": 0 },
+    "IntentChainer": { "salt": 0, "chains": {} },
+    "LocalProver": { "salt": 0, "chains": {} },
+    "HyperProver": { "salt": 0 },
+    "LayerZeroProver": { "salt": 0 },
+    "PolymerProver": { "salt": 0 },
+    "PortalTron": { "salt": 0 },
+    "LocalProverTron": { "salt": 0 },
+    "HyperProverTron": { "salt": 0 },
+    "LayerZeroProverTron": { "salt": 0 },
+    "PolymerProverTron": { "salt": 0 },
+    "AggregatorProverTron": { "salt": 0 },
+    "CCTPProver": { "salt": 0 },
+    "CCIPProver": { "salt": 0 },
+    "MetaProver": { "salt": 0 },
+    "AggregatorProver": { "salt": 0, "chains": {} }
+  }
+}

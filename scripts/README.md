@@ -131,23 +131,28 @@ Operational scripts for the Eco-Routes protocol.
   PRIVATE_KEY=... SALT=... ./scripts/deployGatewayERC20Factories.sh
   ```
 
-- `release/` — Release automation. `update-versions.ts` is invoked by
-  semantic-release (via `@semantic-release/exec` in `.releaserc.json`) to write
-  the released version into every contract `version()` function and
-  `package.json`. Not meant to be run manually, but can be:
+- `release/` — The release build, run by `.github/workflows/release.yml`.
+  `build.ts` compiles and versions the contracts, derives their EVM and Tron
+  addresses, and publishes `dist/service-addresses.json` from
+  `release/topology.json`. It resolves Solana peers from the pinned SVM release.
+  The local build stamps the working tree, so run it on a clean checkout:
 
   ```bash
-  npx tsx scripts/release/update-versions.ts 3.2.7
+  yarn release:build --version 2.13.0 --commit "$(git rev-parse HEAD)" \
+    --deployer <address of the account that deploys>
   ```
+
+  The hosted Release workflow checks live Solana peer compatibility before
+  accepting a candidate. The `3.4.0` pin is for previews only.
 
 - `tron/` — TRON deployment and E2E scripts (in active development).
 
 ## Releases
 
-The release process (auto-refreshing release PR → approve → squash-merge →
-tag + GitHub release) is documented in [`RELEASE.md`](../RELEASE.md) at the
-repo root. The `scripts/release/update-versions.ts` step above is the piece
-that lives here.
+The release process (a manually started workflow that fixes versions and
+addresses and publishes the assets) is documented in
+[`RELEASE.md`](../RELEASE.md) at the repo root. The `scripts/release/` build
+above is the piece that lives here.
 
 ## CCTP relay (reference)
 

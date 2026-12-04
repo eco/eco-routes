@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "interfaces": ["contracts/IPortal.sol:IPortal"],
+  "production": {
+    "Portal": {
+      "contract": "contracts/Portal.sol:Portal",
+      "args": { "nativeErc20": "0x0000000000000000000000000000000000000000" }
+    },
+    "HyperProver": {
+      "contract": "contracts/HyperProver.sol:HyperProver",
+      "args": {
+        "portal": "@Portal",
+        "provers": [
+          "@self",
+          "0x0000000000000000000000000000000000000000000000000000000000000001"
+        ],
+        "domainConfig": [
+          { "domain": 1, "chainId": 1 },
+          { "domain": 10, "chainId": 10 }
+        ]
+      },
+      "deployArgs": ["mailbox"]
+    },
+    "AggregatorProver": {
+      "contract": "contracts/AggregatorProver.sol:AggregatorProver",
+      "args": { "members": ["@HyperProver"] }
+    }
+  }
+}

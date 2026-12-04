@@ -1,0 +1,232 @@
+{
+  "schema": 1,
+  "maxMessageSize": 10000,
+  "chains": {
+    "1": {
+      "eid": 30101,
+      "confirmations": 32,
+      "endpoint": "0x1a44076050125825900e736c501f859c50fe728c",
+      "sendLibrary": "0xbb2ea70c9e858123480642cf96acbcce1372dce1",
+      "receiveLibrary": "0xc02ab410f0734efa3f14628780e6e695156024c2",
+      "executor": "0x173272739bd7aa6e4e214714048a9fe699453059",
+      "requiredDVNs": [
+        "0x380275805876ff19055ea900cdb2b46a94ecf20d",
+        "0x589dedbd617e0cbcb916a9223f4d1300c294236b",
+        "0xa4fe5a5b9a846458a70cd0748228aed3bf65c2cd"
+      ]
+    },
+    "10": {
+      "eid": 30111,
+      "confirmations": 20,
+      "endpoint": "0x1a44076050125825900e736c501f859c50fe728c",
+      "sendLibrary": "0x1322871e4ab09bc7f5717189434f97bbd9546e95",
+      "receiveLibrary": "0x3c4962ff6258dcfcafd23a814237b7d6eb712063",
+      "executor": "0x2d2ea0697bdbede3f01553d2ae4b8d0c486b666e",
+      "requiredDVNs": [
+        "0x5b6735c66d97479ccd18294fc96b3084ecb2fa3f",
+        "0x6a02d83e8d433304bba74ef1c427913958187142",
+        "0x9e930731cb4a6bf7ecc11f695a295c60bdd212eb"
+      ]
+    },
+    "8453": {
+      "eid": 30184,
+      "confirmations": 10,
+      "endpoint": "0x1a44076050125825900e736c501f859c50fe728c",
+      "sendLibrary": "0xb5320b0b3a13cc860893e2bd79fcd7e13484dda2",
+      "receiveLibrary": "0xc70ab6f32772f59fbfc23889caf4ba3376c84baf",
+      "executor": "0x2cca08ae69e0c44b18a57ab2a87644234daebae4",
+      "requiredDVNs": [
+        "0x554833698ae0fb22ecc90b01222903fd62ca4b47",
+        "0x9e059a54699a285714207b43b055483e78faac25",
+        "0xa7b5189bca84cd304d8553977c7c614329750d99"
+      ]
+    },
+    "42161": {
+      "eid": 30110,
+      "confirmations": 20,
+      "endpoint": "0x1a44076050125825900e736c501f859c50fe728c",
+      "sendLibrary": "0x975bcd720be66659e3eb3c0e4f1866a3020e493a",
+      "receiveLibrary": "0x7b9e184e07a6ee1ac23eae0fe8d6be2f663f05e6",
+      "executor": "0x31cae3b7fb82d847621859fb1585353c5720660d",
+      "requiredDVNs": [
+        "0x19670df5e16bea2ba9b9e68b48c054c5baea06b8",
+        "0x2f55c492897526677c5b68fb199ea31e2c126416",
+        "0xf2e380c90e6c09721297526dbc74f870e114dfcb"
+      ]
+    },
+    "137": {
+      "eid": 30109,
+      "confirmations": 512,
+      "endpoint": "0x1a44076050125825900e736c501f859c50fe728c",
+      "sendLibrary": "0x6c26c61a97006888ea9e4fa36584c7df57cd9da3",
+      "receiveLibrary": "0x1322871e4ab09bc7f5717189434f97bbd9546e95",
+      "executor": "0xcd3f213ad101472e1713c72b1697e727c803885b",
+      "requiredDVNs": [
+        "0x13feb7234ff60a97af04477d6421415766753ba3",
+        "0x23de2fe932d9043291f870324b74f820e11dc81a",
+        "0x25e0e650a78e6304a3983fc4b7ffc6544b1beea6"
+      ]
+    },
+    "56": {
+      "eid": 30102,
+      "confirmations": 20,
+      "endpoint": "0x1a44076050125825900e736c501f859c50fe728c",
+      "sendLibrary": "0x9f8c645f2d0b2159767bd6e0839de4be49e823de",
+      "receiveLibrary": "0xb217266c3a98c8b2709ee26836c98cf12f6ccec1",
+      "executor": "0x3ebd570ed38b1b3b4bc886999fcf507e9d584859",
+      "requiredDVNs": [
+        "0x247624e2143504730aec22912ed41f092498bef2",
+        "0xfa9ba83c102283958b997adc8b44ed3a3cdb5dda",
+        "0xfd6865c841c2d64565562fcc7e05e619a30615f0"
+      ]
+    },
+    "130": {
+      "eid": 30320,
+      "confirmations": 20,
+      "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b",
+      "sendLibrary": "0xc39161c743d0307eb9bcc9fef03eeb9dc4802de7",
+      "receiveLibrary": "0xe1844c5d63a9543023008d332bd3d2e6f1fe1043",
+      "executor": "0x4208d6e27538189bb48e603d6123a94b8abe0a0b",
+      "requiredDVNs": [
+        "0x00a979a5d306e9c5f8cf473659e75f8002e06fc8",
+        "0x282b3386571f7f794450d5789911a9804fa346b4",
+        "0xc6a6324932b399d6a673b7ed0af671f28033e046"
+      ]
+    },
+    "146": {
+      "eid": 30332,
+      "confirmations": 20,
+      "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b",
+      "sendLibrary": "0xc39161c743d0307eb9bcc9fef03eeb9dc4802de7",
+      "receiveLibrary": "0xe1844c5d63a9543023008d332bd3d2e6f1fe1043",
+      "executor": "0x4208d6e27538189bb48e603d6123a94b8abe0a0b",
+      "requiredDVNs": [
+        "0x282b3386571f7f794450d5789911a9804fa346b4",
+        "0x54dd79f5ce72b51fcbbcb170dd01e32034323565",
+        "0xb2c7832aa8dda878de6f949485f927e9e532e92c"
+      ]
+    },
+    "42220": {
+      "eid": 30125,
+      "confirmations": 5,
+      "endpoint": "0x1a44076050125825900e736c501f859c50fe728c",
+      "sendLibrary": "0x42b4e9c6495b4cfdae024b1ec32e09f28027620e",
+      "receiveLibrary": "0xadded4478b423d991c21e525cd3638fbce1aad17",
+      "executor": "0x1ddbaf8b75f2291a97c22428afef411b7bb19e28",
+      "requiredDVNs": [
+        "0x31f748a368a893bdb5abb67ec95f232507601a73",
+        "0x75b073994560a5c03cd970414d9170be0c6e5c36",
+        "0x94aafe0a92a8300f0a2100a7f3de47d6845747a9"
+      ]
+    },
+    "480": {
+      "eid": 30319,
+      "confirmations": 20,
+      "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b",
+      "sendLibrary": "0xc39161c743d0307eb9bcc9fef03eeb9dc4802de7",
+      "receiveLibrary": "0xe1844c5d63a9543023008d332bd3d2e6f1fe1043",
+      "executor": "0xcce466a522984415bc91338c232d98869193d46e",
+      "requiredDVNs": [
+        "0x6788f52439aca6bff597d3eec2dc9a44b8fee842",
+        "0x95729ea44326f8add8a9b1d987279dbdc1dd3dff",
+        "0xe9c24dd582e37faaca7d44c799530688de92da73"
+      ]
+    },
+    "57073": {
+      "eid": 30339,
+      "confirmations": 20,
+      "endpoint": "0xca29f3a6f966cb2fc0de625f8f325c0c46dbe958",
+      "sendLibrary": "0x76111de813f83aaadbd62773bf41247634e2319a",
+      "receiveLibrary": "0x473132bb594caef281c68718f4541f73fe14dc89",
+      "executor": "0xfebcf17b11376c724ab5a5229803c6e838b6eae5",
+      "requiredDVNs": [
+        "0x174f2ba26f8adeafa82663bcf908288d5dbca649",
+        "0x1e4ce74ccf5498b19900649d9196e64bab592451",
+        "0x395b14700812cccc38b8e64f0a06ce2045fe9ba3"
+      ]
+    },
+    "9745": {
+      "eid": 30383,
+      "confirmations": 5,
+      "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b",
+      "sendLibrary": "0xc39161c743d0307eb9bcc9fef03eeb9dc4802de7",
+      "receiveLibrary": "0xe1844c5d63a9543023008d332bd3d2e6f1fe1043",
+      "executor": "0x4208d6e27538189bb48e603d6123a94b8abe0a0b",
+      "requiredDVNs": [
+        "0x2465ee263149a18d61c9224244c61a5871dc0473",
+        "0x282b3386571f7f794450d5789911a9804fa346b4",
+        "0xd4ce45957fbcb88b868ad2c759c7db9bc2741e56"
+      ]
+    },
+    "999": {
+      "eid": 30367,
+      "confirmations": 1,
+      "endpoint": "0x3a73033c0b1407574c76bdbac67f126f6b4a9aa9",
+      "sendLibrary": "0xfd76d9cb0bac839725ab79127e7411fe71b1e3ca",
+      "receiveLibrary": "0x7cacbe439ead55fa1c22790330b12835c6884a91",
+      "executor": "0x41bdb4aa4a63a5b2efc531858d3118392b1a1c3d",
+      "requiredDVNs": [
+        "0x83342ec538df0460e730a8f543fe63063e2d44c4",
+        "0xbb83ecf372cbb6daa629ea9a9a53bec6d601f229",
+        "0xc097ab8cd7b053326dfe9fb3e3a31a0cce3b526f"
+      ]
+    },
+    "5042": {
+      "eid": 30417,
+      "confirmations": 5,
+      "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b",
+      "sendLibrary": "0xc39161c743d0307eb9bcc9fef03eeb9dc4802de7",
+      "receiveLibrary": "0xe1844c5d63a9543023008d332bd3d2e6f1fe1043",
+      "executor": "0x4208d6e27538189bb48e603d6123a94b8abe0a0b",
+      "requiredDVNs": [
+        "0xa2447e5b58d357c49bf74b50b14421e6a100e525",
+        "0xacde1f22eeab249d3ca6ba8805c8fee9f52a16e7",
+        "0xd36246c322ee102a2203bca9cafb84c179d306f6"
+      ]
+    },
+    "143": {
+      "eid": 30390,
+      "confirmations": 4,
+      "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b",
+      "sendLibrary": "0xc39161c743d0307eb9bcc9fef03eeb9dc4802de7",
+      "receiveLibrary": "0xe1844c5d63a9543023008d332bd3d2e6f1fe1043",
+      "executor": "0x4208d6e27538189bb48e603d6123a94b8abe0a0b",
+      "requiredDVNs": [
+        "0x282b3386571f7f794450d5789911a9804fa346b4",
+        "0x493626c5d852b9b187a9eb709d0b0978a3877238",
+        "0xdcdd4628f858b45260c31d6ad076bd2c3d3c2f73"
+      ]
+    },
+    "4663": {
+      "eid": 30416,
+      "confirmations": 5,
+      "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b",
+      "sendLibrary": "0xc39161c743d0307eb9bcc9fef03eeb9dc4802de7",
+      "receiveLibrary": "0xe1844c5d63a9543023008d332bd3d2e6f1fe1043",
+      "executor": "0x4208d6e27538189bb48e603d6123a94b8abe0a0b",
+      "requiredDVNs": [
+        "0x1258a278519c7f4bd997a9c3bfd4aa802a028d89",
+        "0x8d77d35604a9f37f488e41d1d916b2a0088f82dd",
+        "0xd01ae6905d48315f7be10c7330aecf8360ef5b12"
+      ]
+    },
+    "728126428": {
+      "eid": 30420,
+      "confirmations": 19,
+      "endpoint": "0x0af59750d5db5460e5d89e268c474d5f7407c061",
+      "sendLibrary": "0xe369d146219380b24bb5d9b9e08a5b9936f9e719",
+      "receiveLibrary": "0x612215d4db0475a76dcaa36c7f9afd748c42ed2d",
+      "executor": "0x67de40af19c0c0a6d0278d96911889faf4ebc1bc",
+      "requiredDVNs": [
+        "0x8bc1d368036ee5e726d230beb685294be191a24e",
+        "0xeff602b545bb1c00f2fbf654a9afbdd507bd95d0",
+        "0xfee824cc7ced4f2ba7a0e72e5cfe20fd2197cd53"
+      ]
+    },
+    "1399811149": {
+      "eid": 30168,
+      "confirmations": 32,
+      "maxMessageSize": 392
+    }
+  }
+}

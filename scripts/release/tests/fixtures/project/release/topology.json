@@ -1,0 +1,11 @@
+{
+  "1": {
+    "name": "Ethereum",
+    "instances": ["Portal", "HyperProver", "AggregatorProver"]
+  },
+  "10": {
+    "name": "Optimism",
+    "instances": ["Portal", "HyperProver", "AggregatorProver"]
+  },
+  "11": { "name": "Fixture chain", "instances": ["Portal"] }
+}

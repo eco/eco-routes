@@ -306,7 +306,7 @@ contract LocalProver is ILocalProver, ReentrancyGuard {
      *      contract's version leaves every other contract's bytecode unchanged
      * @return Version string in semantic format
      */
-    function version() external pure returns (string memory) {
+    function version() external pure virtual returns (string memory) {
         return "0.0.0";
     }
 }

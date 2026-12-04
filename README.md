@@ -17,6 +17,7 @@ We identify three main user profiles:
 - [Contracts](#contracts)
 - [Testing](#testing)
 - [Deployment](#deployment)
+- [Agent operations skills](#agent-operations-skills)
 - [Contributing](#contributing)
 
 ## Security
@@ -448,6 +449,16 @@ DEPLOYER_PRIVATE_KEY=
 # Etherscan API keys for verification
 ETHERSCAN_API_KEY=
 ```
+
+## Agent operations skills
+
+| Skill                                                          | Use                                                                                                                          |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| [`eco-routes-evm-release`](skills/routes-evm-release/SKILL.md) | Prepare, dry-run, publish, inspect or reproduce a release; change release parameters or salts; explain why an address moved. |
+
+Invocation is not authorization to publish, dispatch, tag or deploy.
+
+The skill bodies live in this repository; [`eco/skills`](https://github.com/eco/skills) registers them. The registry mapping is added in a separate pull request after this one merges.
 
 ## Contributing
 

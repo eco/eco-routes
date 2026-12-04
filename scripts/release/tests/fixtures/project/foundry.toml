@@ -1,0 +1,13 @@
+# The compiler profile of the repository, for a project small enough to build in tests
+[profile.default]
+solc_version = "0.8.27"
+src = "contracts"
+out = "out"
+optimizer = true
+optimizer_runs = 1000000
+via_ir = true
+evm_version = "paris"
+cbor_metadata = false
+bytecode_hash = "none"
+# As in the repository: the release build passes RuntimeCode.s.sol its input through out/
+fs_permissions = [{ access = "read", path = "./out" }]
