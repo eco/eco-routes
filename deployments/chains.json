@@ -212,7 +212,7 @@
       ],
       "contracts": {
         "Portal": {
-          "nativeErc20": "0x0000000000000000000000000000000000000000"
+          "nativeErc20": "0x0000000000000000000000000000000000001010"
         },
         "IntentChainer": {},
         "LocalProver": {},
@@ -719,7 +719,9 @@
         }
       ],
       "contracts": {
-        "Portal": {},
+        "Portal": {
+          "nativeErc20": "0x471EcE3750Da237f93B8E339c536989b8978a438"
+        },
         "IntentChainer": {},
         "LocalProver": {},
         "LayerZeroProver": {
