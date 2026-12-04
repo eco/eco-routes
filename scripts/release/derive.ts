@@ -29,6 +29,7 @@ import {
   peerReferences,
   references,
   TRON_CHAIN_ID,
+  type Args,
   type ReleaseConfig,
   type SaltsConfig,
 } from './config'
@@ -142,6 +143,8 @@ export interface DeriveInput {
   deployer: Address
   /** By `<source path>:<contract name>` */
   contracts: Record<string, ContractBuild>
+  /** Release-owned EVM constructor inputs by instance then chain. */
+  constructorPins?: Record<string, Record<string, Args>>
   previous?: AddressesFile
   prefix?: string
 }
@@ -282,11 +285,15 @@ function deriveRecord(
 
   const args = argsOn(instance, chain)
   const deployArgs = instance.deployArgs ?? []
+  const constructorPins = input.constructorPins?.[name]
   const inputs = constructorInputs(build.abi)
   const parameters = inputs.map((parameter) => parameter.name ?? '')
   const supplied = [...Object.keys(args), ...deployArgs]
   const missing = parameters.filter((key) => !supplied.includes(key))
-  const unknown = supplied.filter((key) => !parameters.includes(key))
+  const pinned = Object.values(constructorPins ?? {}).flatMap(Object.keys)
+  const unknown = Array.from(new Set([...supplied, ...pinned])).filter(
+    (key) => !parameters.includes(key),
+  )
   if (missing.length > 0 || unknown.length > 0) {
     throw new Error(
       `${name}: the constructor of ${instance.contract} takes (${parameters.join(', ')}). ` +
@@ -305,6 +312,7 @@ function deriveRecord(
         contract: instance.contract,
         args,
         deployArgs,
+        ...(constructorPins && { constructorPins }),
         ...(peerNames.length
           ? {
               peerCommitments: peerNames.map((peer) =>

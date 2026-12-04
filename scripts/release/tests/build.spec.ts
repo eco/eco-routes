@@ -28,9 +28,9 @@ const CONTRACTS = ['Portal', 'HyperProver', 'AggregatorProver']
 const roots: string[] = []
 
 /** A fresh copy of the fixture project, as a checkout of unstamped source */
-function checkout(): string {
+function checkout(template = FIXTURE): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-build-'))
-  fs.cpSync(FIXTURE, root, { recursive: true })
+  fs.cpSync(template, root, { recursive: true })
   roots.push(root)
   return root
 }
@@ -409,6 +409,8 @@ describe('buildRelease', () => {
       },
     }
     updateFixture<ReleaseConfig>(root, 'instances', ({ production }) => {
+      production.Portal.args = {}
+      production.Portal.deployArgs = ['nativeErc20']
       for (const [name, { args, deployArgs, source: body }] of Object.entries(
         bridges,
       )) {
@@ -484,8 +486,9 @@ describe('buildRelease', () => {
       JSON.stringify(policy),
     )
 
-    build(root, '1.0.0')
-    const assets = dist(root)
+    const prepared = checkout(root)
+    const before = build(prepared, '1.0.0').addresses
+    const assets = dist(prepared)
     const wiring = JSON.parse(assets['wiring.json'])
     const { chains } = wiring
     const runtime = (name: string, values: Hex[]): Hex =>
@@ -525,7 +528,184 @@ describe('buildRelease', () => {
       runtime('LayerZeroProver', [endpoint]),
     )
 
-    const dir = path.join(root, 'dist')
+    const changes: [string, string[], (candidate: string) => void][] = [
+      [
+        'Portal',
+        ['Portal', 'HyperProver', 'AggregatorProver'],
+        (candidate) =>
+          updateFixture<ProtocolPins>(
+            candidate,
+            'protocol-pins',
+            ({ chains }) => {
+              chains['1'].portal!.nativeErc20 = router
+            },
+          ),
+      ],
+      [
+        'HyperProver',
+        ['HyperProver', 'AggregatorProver'],
+        (candidate) =>
+          updateFixture<ProtocolPins>(
+            candidate,
+            'protocol-pins',
+            ({ chains }) => {
+              chains['1'].hyperlane!.mailbox = router
+            },
+          ),
+      ],
+      [
+        'CCTPProver',
+        ['CCTPProver', 'AggregatorProver'],
+        (candidate) =>
+          updateFixture<ProtocolPins>(
+            candidate,
+            'protocol-pins',
+            ({ chains }) => {
+              chains['1'].cctp!.messageTransmitter = router
+            },
+          ),
+      ],
+      [
+        'CCIPProver',
+        ['CCIPProver', 'AggregatorProver'],
+        (candidate) =>
+          updateFixture<ProtocolPins>(
+            candidate,
+            'protocol-pins',
+            ({ chains }) => {
+              chains['1'].ccip!.router = endpoint
+            },
+          ),
+      ],
+      [
+        'LayerZeroProver',
+        ['LayerZeroProver', 'AggregatorProver'],
+        (candidate) =>
+          updateFixture<{ chains: Record<string, { executor: Hex }> }>(
+            candidate,
+            'layerzero-policy',
+            ({ chains }) => {
+              chains['1'].executor = transmitter
+            },
+          ),
+      ],
+    ]
+
+    for (const [name, expected, change] of changes) {
+      const candidate = checkout(root)
+      change(candidate)
+      const after = build(candidate, '1.0.1', before).addresses
+      const moved = Object.entries(after.production).flatMap(
+        ([instance, record]) =>
+          record.address === before.production[instance].address
+            ? []
+            : [instance],
+      )
+
+      expect(moved.sort()).toEqual(expected.sort())
+      expect(after.production[name]).toMatchObject({
+        kind: 'create3',
+        chains: {},
+        saltNumber: before.production[name].saltNumber,
+        creationCodeHash: before.production[name].creationCodeHash,
+        codeVersion: before.production[name].codeVersion,
+      })
+      expect(after.production[name].salt).not.toBe(before.production[name].salt)
+    }
+
+    const reordered = checkout(root)
+    updateFixture<typeof policy>(
+      reordered,
+      'layerzero-policy',
+      ({ chains }) => {
+        const reversed = Object.entries(chains['1']).reverse()
+        Object.assign(chains, { '1': Object.fromEntries(reversed) })
+      },
+    )
+    updateFixture<ProtocolPins>(reordered, 'protocol-pins', ({ chains }) => {
+      // The CCTP USDC address is published metadata, not a constructor input.
+      chains['1'].cctp!.usdc = router
+    })
+    expect(addressesOf(build(reordered, '1.0.1', before).addresses)).toEqual(
+      addressesOf(before),
+    )
+
+    const tron = '728126428'
+    const native = checkout(root)
+    const tronDomain = { domain: 30420, chainId: Number(tron) }
+    updateFixture<ReleaseConfig>(native, 'instances', ({ production }) => {
+      const layerzero = production.LayerZeroProver
+      layerzero.args.provers = ['@self', '@peer:LayerZeroProverTron']
+      layerzero.args.domainConfig = {
+        $withoutOwnChain: [...domains, tronDomain],
+      }
+      production.LayerZeroProverTron = {
+        contract: layerzero.contract,
+        tvm: true,
+        args: { provers: ['@LayerZeroProver'], domainConfig: domains },
+      }
+      production.AggregatorProverTron = {
+        contract: production.AggregatorProver.contract,
+        tvm: true,
+        args: { members: ['@LayerZeroProverTron'] },
+      }
+    })
+    updateFixture<SaltsConfig>(native, 'salts', ({ production }) => {
+      production.LayerZeroProverTron = { salt: 0 }
+      production.AggregatorProverTron = { salt: 0 }
+    })
+    updateFixture<Record<string, { name: string; instances: string[] }>>(
+      native,
+      'topology',
+      (topology) => {
+        topology[tron] = {
+          name: 'Tron',
+          instances: ['LayerZeroProverTron', 'AggregatorProverTron'],
+        }
+      },
+    )
+    updateFixture<{ chains: Record<string, (typeof policy.chains)[number]> }>(
+      native,
+      'layerzero-policy',
+      ({ chains }) => {
+        chains[tron] = { ...policy.chains[1], eid: tronDomain.domain }
+      },
+    )
+    const conflict = checkout(native)
+    updateFixture<ReleaseConfig>(conflict, 'instances', ({ production }) => {
+      production.LayerZeroProverTron.args.endpoint = router
+    })
+    expect(() => build(conflict, '1.0.0')).toThrow(
+      'LayerZeroProverTron: endpoint is owned by the LayerZero policy',
+    )
+    expect(fs.existsSync(path.join(conflict, 'dist'))).toBe(false)
+
+    const changedPolicy = checkout(native)
+    updateFixture<{ chains: Record<string, { executor: Hex }> }>(
+      changedPolicy,
+      'layerzero-policy',
+      ({ chains }) => {
+        chains[tron].executor = transmitter
+      },
+    )
+    const paired = build(native, '1.0.0').addresses
+    const movedPair = build(changedPolicy, '1.0.1', paired).addresses
+    expect(
+      Object.keys(movedPair.production)
+        .filter(
+          (name) =>
+            movedPair.production[name].address !==
+            paired.production[name].address,
+        )
+        .sort(),
+    ).toEqual([
+      'AggregatorProver',
+      'AggregatorProverTron',
+      'LayerZeroProver',
+      'LayerZeroProverTron',
+    ])
+
+    const dir = path.join(prepared, 'dist')
     const pins: ProtocolPins = JSON.parse(assets['protocol-pins.json'])
     pins.chains['1'].layerzero!.lzConfig.receiveConfirmations[0] = '32'
     layerzero.constructor.lzConfig.receiveConfirmations[0] = '32'
@@ -538,7 +718,42 @@ describe('buildRelease', () => {
       JSON.stringify(wiring, null, 2) + '\n',
     )
     rewriteChecksums(dir)
-    expect(() => verifyDist(dir, 'e')).toThrow('release pins changed')
+    expect(() => verifyDist(dir, 'e')).toThrow('addresses.json does not follow')
+  })
+
+  it.each(['unresolvedPeer', 'mailbox'])(
+    'refuses unresolved nested input $%s',
+    (input) => {
+      const root = checkout()
+      updateFixture<ReleaseConfig>(root, 'instances', ({ production }) => {
+        const { args } = production.HyperProver
+        args.provers = [...entriesOf(args.provers), `$${input}`]
+      })
+
+      expect(() => build(root, '1.0.0')).toThrow(
+        `HyperProver on chain 1: no release value for ${input}`,
+      )
+      expect(fs.existsSync(path.join(root, 'dist'))).toBe(false)
+    },
+  )
+
+  it('refuses a release pin the compiled constructor cannot consume', () => {
+    const root = checkout()
+    updateFixture<ReleaseConfig>(root, 'instances', ({ production }) => {
+      production.Portal.args = {}
+    })
+    edit(root, 'Portal', 'constructor(address nativeErc20)', 'constructor()')
+    edit(
+      root,
+      'Portal',
+      'NATIVE_ERC20 = nativeErc20;',
+      'NATIVE_ERC20 = address(0);',
+    )
+
+    expect(() => build(root, '1.0.0')).toThrow(
+      'Not a constructor parameter: nativeErc20',
+    )
+    expect(fs.existsSync(path.join(root, 'dist'))).toBe(false)
   })
 
   it('only lets the address preview defer the missing Zero policy', () => {
@@ -1189,7 +1404,7 @@ describe('buildRelease', () => {
     )
   })
 
-  it('changes chain membership without moving or restamping a contract', () => {
+  it('moves a shared instance and its dependents when a new host adds a constructor pin', () => {
     const root = checkout()
     const file = path.join(root, 'release', 'topology.json')
     const topology = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -1204,12 +1419,22 @@ describe('buildRelease', () => {
     const second = build(root, '1.1.0', first.addresses)
     const manifest = (root: string) =>
       JSON.parse(dist(root)['release-manifest.json'])
-    expect(addressesOf(second.addresses)).toEqual(addressesOf(first.addresses))
+    expect(
+      Object.entries(addressesOf(second.addresses))
+        .filter(
+          ([name, address]) => addressesOf(first.addresses)[name] !== address,
+        )
+        .map(([name]) => name),
+    ).toEqual(['Portal', 'HyperProver', 'AggregatorProver'])
     expect(versions(root)).toEqual(versions(firstRoot))
-    expect(second.addresses.exceptions).toEqual([])
+    expect(second.addresses.exceptions).toContainEqual({
+      instance: 'Portal',
+      rule: 'E2',
+      cause: 'a release argument changed',
+    })
     expect(
       JSON.parse(dist(root)['service-addresses.json']).chains['12'].Portal,
-    ).toBe(first.addresses.production.Portal.address)
+    ).toBe(second.addresses.production.Portal.address)
     expect(manifest(root).assets['topology.json']).not.toBe(
       manifest(firstRoot).assets['topology.json'],
     )

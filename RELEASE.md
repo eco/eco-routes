@@ -112,7 +112,7 @@ An instance keeps its address when none of these changed:
 | Input                                       | Where it comes from                                                                                                                                                                   |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The contract's bytes                        | `contracts/`, the compiler settings in `foundry.toml`, the Solidity dependencies in `yarn.lock`. A contract's version is in its bytes, and it changes only when the rest of them does |
-| Its release arguments                       | `args` in [`release/instances.json`](release/instances.json), as written: `"200000"` and `200000` are two different arguments                                                         |
+| Its release arguments                       | `args` in [`release/instances.json`](release/instances.json), including resolved SVM peers, plus each hosted chain's release-owned constructor pins                                   |
 | The addresses of the instances it refers to | For example the Portal that a prover is bound to                                                                                                                                      |
 | Its salt                                    | [`release/salts.json`](release/salts.json)                                                                                                                                            |
 | The deployer                                | Repository variable `DEPLOYER_ADDRESS`                                                                                                                                                |
@@ -121,11 +121,11 @@ Changed bytes always give a new address. Unchanged bytes keep the address
 except in three cases, which the run summary and `addresses.json` list under
 `exceptions`:
 
-|     | Case                           | Example                                       |
-| --- | ------------------------------ | --------------------------------------------- |
-| E1  | An instance it refers to moved | The Portal changed, so every prover moves     |
-| E2  | A release argument changed     | An aggregator's members changed               |
-| E3  | Its salt was raised            | A deployment-only bridge endpoint must change |
+|     | Case                           | Example                                               |
+| --- | ------------------------------ | ----------------------------------------------------- |
+| E1  | An instance it refers to moved | The Portal changed, so every prover moves             |
+| E2  | A release argument changed     | A bridge constructor pin or aggregator member changed |
+| E3  | Its salt was raised            | An intentional redeploy with identical inputs         |
 
 EVM addresses come from [CreateX](https://github.com/pcaversaccio/createx)
 (`0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed`), called by the deployer:
@@ -133,8 +133,10 @@ EVM addresses come from [CreateX](https://github.com/pcaversaccio/createx)
 - `create2` for an instance whose constructor input is the same on every
   chain. The address commits to the code.
 - `create3` for an instance that takes a per-chain parameter or names its own
-  address. CreateX does not derive this address from the code, so the release
-  does: the salt commits to the contract's bytes.
+  address. CreateX does not derive this address from the code. The release
+  derives the salt from the compiled bytes and the release identity, which
+  commits the canonical per-chain constructor pin map and dependencies. A pin
+  change or a new pinned host moves the shared instance on every host.
 
 On Tron mainnet, `tron-create2` uses the pinned `Create2Factory_Tron`
 and TVM's `0x41` prefix. All constructor inputs are fixed by the release.
@@ -169,15 +171,15 @@ The release reads all three files. Changes take effect in the next release.
 
 ### `release/instances.json`
 
-| Field                              | Meaning                                                                                                                  |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `interfaces`                       | Interfaces whose ABI is published for integrators                                                                        |
-| `svmVersion`                       | Exact `eco/eco-routes-svm` release version for `@svm` peers (without `v`)                                                |
-| `production.<Instance>.contract`   | `<source path>:<contract name>`                                                                                          |
-| `production.<Instance>.tvm`        | `true` for a native Tron-mainnet instance                                                                                |
-| `production.<Instance>.args`       | Constructor arguments fixed by the release, by parameter name                                                            |
-| `production.<Instance>.deployArgs` | Constructor parameters that a deployment supplies per chain, such as a bridge endpoint. They are not part of the address |
-| `production.<Instance>.chains`     | Arguments that replace `args` entries on one chain                                                                       |
+| Field                              | Meaning                                                                                                                                                                           |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `interfaces`                       | Interfaces whose ABI is published for integrators                                                                                                                                 |
+| `svmVersion`                       | Exact `eco/eco-routes-svm` release version for `@svm` peers (without `v`)                                                                                                         |
+| `production.<Instance>.contract`   | `<source path>:<contract name>`                                                                                                                                                   |
+| `production.<Instance>.tvm`        | `true` for a native Tron-mainnet instance                                                                                                                                         |
+| `production.<Instance>.args`       | Constructor arguments fixed by the release, by parameter name                                                                                                                     |
+| `production.<Instance>.deployArgs` | Constructor parameters supplied from the per-chain pins for hosted instances; missing values block release. Packaged but unhosted contracts can still declare unbound parameters. |
+| `production.<Instance>.chains`     | Arguments that replace `args` entries on one chain                                                                                                                                |
 
 Every constructor parameter must be in exactly one of `args` and `deployArgs`.
 In an argument:
@@ -189,7 +191,7 @@ In an argument:
 | `@svm:<program>`                | A 32-byte peer derived from the pinned SVM program ID: Hyperlane dispatcher PDA, LayerZero Store PDA, or Polymer/CCTP program ID |
 | `$deployer`                     | On Tron, the public release deployer; not a dispatch input                                                                       |
 | `@self`                         | The instance's own address                                                                                                       |
-| `$name`                         | A value only a deployment knows, such as a per-chain bridge endpoint                                                             |
+| `$name`                         | A named constructor input. The release fills hosted instances from its pins; deploy cannot replace them.                         |
 | `{ "$withoutOwnChain": [...] }` | The list without the entry whose `chainId` is the chain deployed to. A strict domain table lists every other chain               |
 | A number                        | Itself. Write a number above 2^53 as a string, such as a CCIP chain selector: JSON would round it                                |
 
@@ -211,9 +213,10 @@ The build also requires `release/instances.json` to agree with this file:
   program;
 - a Tron prover's table is its EVM peer's without Tron.
 
-Adding a target that hosts no bridge prover does not itself move an address.
-Hosting a bridge prover on a new chain changes its peers' domain tables, so it
-moves them. RPC, confirmation and fee settings are still deployment inputs.
+Adding a host moves a shared address if it adds a constructor pin, even
+when the host has no bridge prover. Hosting a bridge prover on a new chain
+also changes its peers' domain tables. RPC, confirmation and fee settings
+are still deployment inputs.
 
 The launch topology lists each chain's local prover separately from its
 aggregator members. Polymer and Meta artifacts ship without deployment targets.
@@ -247,11 +250,12 @@ path configuration. There is no post-deployment configuration or delegate
 revocation step. Confirm the full policy before release and verify both
 directions before enabling a lane.
 
-`addresses.json` retains constructor pin commitments by chain and address,
-including retired targets. A pin cannot change at the same address, even
-when a chain is re-added. Raise that instance's salt for intentional
-rotation. The EVM instance retains CREATE3; the Tron instance's native
-CREATE2 address commits the complete constructor tuple.
+The release commits only constructor inputs to salt derivation, not other
+protocol metadata or observed on-chain state. `addresses.json` retains pin
+commitments by chain and address, including retired targets, as a backstop
+against reusing an address with different inputs. The EVM instance retains
+its shared CREATE3 address formula; Tron's native CREATE2 calculation commits
+the complete constructor tuple in its init code.
 
 ### One chain only
 

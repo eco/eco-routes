@@ -105,12 +105,12 @@ Check these in the artifact:
 
 Changed bytes always give a new address. The summary shows `moved (its code changed)` for that case. A contract whose change was reverted also counts as changed: it gets this release's version, so its bytes differ from the earlier ones. An instance whose bytes did not change moves only for a listed exception:
 
-| Rule         | Cause                                           | Example                                            |
-| ------------ | ----------------------------------------------- | -------------------------------------------------- |
-| E1           | An instance it refers to moved                  | The Portal changed, so every prover moves          |
-| E2           | A release argument changed                      | An aggregator's members changed                    |
-| E3           | Its salt was raised                             | A deployed prover needs another Solana program id  |
-| `derivation` | The deployer, the factory or the prefix changed | The repository variable `DEPLOYER_ADDRESS` changed |
+| Rule         | Cause                                           | Example                                               |
+| ------------ | ----------------------------------------------- | ----------------------------------------------------- |
+| E1           | An instance it refers to moved                  | The Portal changed, so every prover moves             |
+| E2           | A release argument changed                      | A bridge constructor pin or aggregator member changed |
+| E3           | Its salt was raised                             | An intentional redeploy with identical inputs         |
+| `derivation` | The deployer, the factory or the prefix changed | The repository variable `DEPLOYER_ADDRESS` changed    |
 
 Each exception names the `instance`, the `chain` when it applies to one chain, the `rule` and the `cause`. Use these entries to explain why an address moved. Do not guess a cause that the file does not list.
 
@@ -197,9 +197,9 @@ Rules:
 - `{ "$withoutOwnChain": [...] }` is a list from which a deployment drops the entry whose `chainId` is the chain it deploys to.
 - A number above 2^53, such as a CCIP chain selector, is written as a string. The build refuses it as a JSON number, which would be rounded.
 - An argument is part of the address as written: `"200000"` and `200000` are two different arguments.
-- `deployArgs` are not part of the address.
+- Every hosted `deployArgs` value must be supplied by the release. The canonical per-instance map of per-chain constructor pins is part of the shared EVM salt identity; changing a pin or adding a pinned host moves that instance and its dependents. Do not mix in operational settings or observed on-chain state.
 - `release/protocol-pins.json` fixes the external bridge addresses and native aliases. `release/layerzero-policy.json` fixes the born-locked EndpointV2 and path policy: libraries, executor, three required DVNs, confirmations and message caps. Missing policy for any released path blocks the build. The prover is its own delegate at construction; there is no later configuration step.
-- For an existing chain and address, changing a committed constructor pin requires a salt raise. Retiring a target does not erase its commitment. The Tron LayerZero native CREATE2 calculation commits the full policy in its init code; EVM uses the shared CREATE3 identity.
+- The pin ledger rejects changing a committed input at an unchanged address and retains retired targets. Tron native CREATE2 commits the complete constructor tuple. Keep an explicit salt raise for an intentional redeploy with identical inputs, not for ordinary source-controlled pin changes.
 - The workflow uses the public repository variable `DEPLOYER_ADDRESS`. Changing it moves every address. Only deployment uses the private key, and its signer must match the manifest.
 - `release/salts.json` lists every instance in `release/instances.json` with its number, including those at 0. It lists no other instance.
 - Raising a number gives that instance a new address on every chain in the next release.

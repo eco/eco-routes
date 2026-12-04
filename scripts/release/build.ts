@@ -348,7 +348,7 @@ function constructorPlan(
   pins: ProtocolPins,
   chain: string,
   name: string,
-): Args {
+): { args: Args; inputs: Args } {
   const args = argsOn(instance, chain)
   const inputs = pinnedInputs(pins, chain, name)
 
@@ -369,7 +369,39 @@ function constructorPlan(
 
   for (const key of instance.deployArgs ?? []) args[key] = `$${key}`
 
-  return { ...args, ...inputs }
+  const resolved = { ...args, ...inputs }
+  const deferred = deployInputs(resolved).filter(
+    (input) => !(instance.tvm && input === 'deployer'),
+  )
+
+  if (deferred.length > 0) {
+    throw new Error(
+      `${name} on chain ${chain}: no release value for ${deferred.join(', ')}`,
+    )
+  }
+
+  return { args: resolved, inputs }
+}
+
+/** Shared EVM addresses commit every hosted chain's release-owned constructor inputs. */
+function constructorPinsOf(
+  config: ReleaseConfig,
+  topology: Topology,
+  pins: ProtocolPins,
+): Record<string, Record<string, Args>> {
+  const byInstance: Record<string, Record<string, Args>> = {}
+  for (const [chain, { instances }] of Object.entries(topology)) {
+    for (const name of instances) {
+      const instance = config.production[name]
+      const { inputs } = constructorPlan(instance, pins, chain, name)
+
+      if (!instance.tvm && Object.keys(inputs).length > 0) {
+        ;(byInstance[name] ??= {})[chain] = inputs
+      }
+    }
+  }
+
+  return byInstance
 }
 
 /** Tron CREATE2 commits the complete native init code. EVM CREATE3 retains the shared identity. */
@@ -394,6 +426,14 @@ function bindLayerZero(
   const instance = config.production.LayerZeroProverTron
   const policy = pins.chains[TRON_CHAIN_ID]?.layerzero
   if (!instance || !policy) return config
+
+  for (const key of ['endpoint', 'lzConfig']) {
+    if (instance.args[key] !== undefined) {
+      throw new Error(
+        `LayerZeroProverTron: ${key} is owned by the LayerZero policy`,
+      )
+    }
+  }
 
   return {
     ...config,
@@ -483,7 +523,7 @@ function wireChain(
       const instance = config.production[name]
       const { address, codeVersion } = recordOn(addresses, name, chain)
       const runtimeCodeHash = executed.runtimeCodeHashes[chain]?.[name]
-      const args = constructorPlan(instance, pins, chain, name)
+      const { args } = constructorPlan(instance, pins, chain, name)
       const constructor = resolveArgs(
         constructorInputs(abis[instance.contract]),
         args,
@@ -564,27 +604,21 @@ function fixedCode(
       const instance = config.production[name]
       if (instance.tvm) return []
 
-      const args = constructorPlan(instance, pins, chain, name)
+      const { args } = constructorPlan(instance, pins, chain, name)
       const protocol = pins.chains[chain]
       const group = pinGroup(name)
 
-      return deployInputs(args).length === 0
-        ? [
-            {
-              chain,
-              name,
-              args,
-              transmitter:
-                group === 'cctp'
-                  ? protocol.cctp!.messageTransmitter
-                  : zeroAddress,
-              endpoint:
-                group === 'layerzero'
-                  ? protocol.layerzero!.endpoint
-                  : zeroAddress,
-            },
-          ]
-        : []
+      return [
+        {
+          chain,
+          name,
+          args,
+          transmitter:
+            group === 'cctp' ? protocol.cctp!.messageTransmitter : zeroAddress,
+          endpoint:
+            group === 'layerzero' ? protocol.layerzero!.endpoint : zeroAddress,
+        },
+      ]
     }),
   )
 }
@@ -1277,6 +1311,7 @@ function verifyDistWithRuntime(
   )
   const derived = deriveRelease({
     config,
+    constructorPins: constructorPinsOf(config, topology, pins),
     deployer: addresses.deployer,
     salts: JSON.parse(read('salts.json')),
     version: addresses.version,
@@ -1395,6 +1430,7 @@ export function buildRelease(options: BuildOptions): string {
     layerZero,
   )
   const config = bindLayerZero(svmConfig, topology, pins)
+  const constructorPins = constructorPinsOf(config, topology, pins)
 
   const released = Array.from(
     new Set(Object.values(config.production).map(({ contract }) => contract)),
@@ -1443,6 +1479,7 @@ export function buildRelease(options: BuildOptions): string {
   )
   const addresses = deriveRelease({
     config,
+    constructorPins,
     deployer: options.deployer,
     salts,
     version,
