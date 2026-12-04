@@ -14,6 +14,7 @@ import {
   type Hex,
   type PrivateKeyAccount,
   type PublicClient,
+  type TransactionReceipt,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { TRON_CHAIN_ID } from '../release/config'
@@ -41,7 +42,7 @@ export type Broadcast = (url: string, raw: Hex) => Promise<Hex>
 
 export class TransportError extends Error {}
 
-/** The node refused the transaction; it was not sent */
+/** The node refused this broadcast attempt */
 export class RejectedError extends Error {}
 
 export interface ApplyContext {
@@ -107,27 +108,28 @@ function answerOf(body: unknown): Hex {
 
   if (
     'error' in body &&
+    !('result' in body) &&
     typeof body.error === 'object' &&
     body.error !== null &&
     'code' in body.error &&
-    typeof body.error.code === 'number'
+    Number.isInteger(body.error.code) &&
+    'message' in body.error &&
+    typeof body.error.message === 'string'
   ) {
-    throw new RejectedError(
-      'message' in body.error && typeof body.error.message === 'string'
-        ? body.error.message
-        : `JSON-RPC error ${body.error.code}`,
-    )
+    throw new RejectedError(body.error.message)
   }
 
   if (
     'result' in body &&
+    !('error' in body) &&
     typeof body.result === 'string' &&
+    body.result.length === 66 &&
     isHex(body.result)
   ) {
     return body.result
   }
 
-  throw new Error('the JSON-RPC answer has neither a result nor an error')
+  throw new Error('the JSON-RPC answer has no valid result or error')
 }
 
 /** The signer must be the deployer every address of the release was derived for */
@@ -225,15 +227,15 @@ interface EvmApply {
 }
 
 /**
- * Broadcasts the same signed bytes until a node answers. `already known`, or
- * `nonce too low` with a receipt for this hash, means it was accepted.
+ * Retries the same signed bytes after transport failure. A later refusal
+ * cannot tell us whether an earlier attempt landed, but a receipt can.
  */
 function broadcastOnce(
   run: EvmApply,
   raw: Hex,
   hash: Hex,
   attempt = 1,
-): Promise<void> {
+): Promise<TransactionReceipt | undefined> {
   return run
     .broadcast(run.url, raw)
     .then(() => undefined)
@@ -245,29 +247,25 @@ function broadcastOnce(
       }
 
       const message = describeError(error)
+      const rejected = error instanceof RejectedError
+      const nonceUsed = rejected && /nonce too low/i.test(message)
 
-      if (/already known/i.test(message)) return undefined
+      if (rejected && /already known/i.test(message)) return undefined
 
-      // A lagging node may report the nonce used before it has our receipt
-      if (/nonce too low/i.test(message)) {
-        return run.client
-          .getTransactionReceipt({ hash })
-          .then(() => undefined)
-          .catch(() => {
-            throw new ChainStop(
-              'unknown',
-              `nonce too low without a receipt: ${message}`,
-            )
-          })
+      if (attempt === 1 && rejected && !nonceUsed) {
+        throw new ChainStop('stopped', `rejected before sending: ${message}`)
       }
 
-      // Only a node's JSON-RPC answer proves the bytes were refused
-      throw error instanceof RejectedError
-        ? new ChainStop('stopped', `rejected before sending: ${message}`)
-        : new ChainStop(
-            'unknown',
-            `no conclusive answer after ${attempt} sends: ${message}`,
-          )
+      const unknown = new ChainStop(
+        'unknown',
+        `no conclusive answer after ${attempt} sends: ${message}`,
+      )
+
+      if (attempt === 1 && !nonceUsed) throw unknown
+
+      return run.client.getTransactionReceipt({ hash }).catch(() => {
+        throw unknown
+      })
     })
 }
 
@@ -466,14 +464,18 @@ function sign(
       run.save()
 
       return broadcastOnce(run, raw, hash)
-        .then(() => updateSend(run, send, 'sent'))
-        .then(() =>
-          receiptOf(
-            run,
-            hash,
-            Date.now() + settings.receiptTimeoutSeconds * 1000,
-          ),
-        )
+        .then((receipt) => {
+          updateSend(run, send, 'sent')
+
+          return (
+            receipt ??
+            receiptOf(
+              run,
+              hash,
+              Date.now() + settings.receiptTimeoutSeconds * 1000,
+            )
+          )
+        })
         .catch((error) => {
           if (error instanceof ChainStop) {
             updateSend(

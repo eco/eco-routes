@@ -135,6 +135,28 @@ it('distinguishes an HTTP gateway error from a node refusal', () => {
     .finally(() => fetchResponse.mockRestore())
 })
 
+it.each([
+  { error: { code: -32000.5, message: 'refused' } },
+  { error: { code: -32000 } },
+  {
+    error: { code: -32000, message: 'refused' },
+    result: `0x${'11'.repeat(32)}`,
+  },
+])(
+  'does not classify a malformed JSON-RPC envelope as a refusal: %j',
+  (answer) => {
+    const fetchResponse = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, ...answer })),
+      )
+
+    return expect(broadcastRaw('https://rpc.invalid', '0x'))
+      .rejects.not.toBeInstanceOf(RejectedError)
+      .finally(() => fetchResponse.mockRestore())
+  },
+)
+
 it('does not count replies from lagging replicas as confirmation progress', () => {
   const heights = [5n, 4n, 5n, 4n, 6n]
   let time = 0
@@ -253,6 +275,17 @@ describeE2e('deploy on local chains', () => {
     )
   })
 
+  it('refuses to approve a new deployment above the base-fee cap', () =>
+    startChain('11', true, ['--base-fee', '51000000000']).then((chain) =>
+      makePlan(inputOf(built, [chain])).then((plan) => {
+        expect(statuses(plan)).toEqual({ '11': { Portal: 'New' } })
+        expect(problemsOf(plan)).toEqual([
+          '11: base fee 51 gwei is above the cap',
+        ])
+        expect(plan.approvable).toBe(false)
+      }),
+    ))
+
   it('caps signed gas padding and ignores gas fees in a verify-only plan', () =>
     startChain('11', true, ['--gas-limit', '350216']).then((chain) => {
       const input = inputOf(built, [chain])
@@ -348,6 +381,46 @@ describeE2e('deploy on local chains', () => {
         .then((nonce) => expect(nonce).toBe(1))
     })
   })
+
+  it.each([
+    { mined: true, outcome: 'done', status: 'confirmed' },
+    { mined: false, outcome: 'unknown', status: 'unknown' },
+  ])(
+    'reconciles a refused retry with the signed hash (mined=$mined)',
+    ({ mined, outcome, status }) =>
+      startChain('11').then((chain) => {
+        const input = inputOf(built, [chain])
+        const client = createPublicClient({ transport: http(chain.url) })
+        const sent: Hex[] = []
+        const broadcast: Broadcast = (url, raw) => {
+          sent.push(raw)
+
+          if (sent.length > 1) return Promise.reject(new RejectedError('busy'))
+
+          const first = mined
+            ? broadcastRaw(url, raw).then((hash) =>
+                client.waitForTransactionReceipt({ hash }),
+              )
+            : Promise.resolve()
+
+          return first.then(() => {
+            throw new TransportError('no response received')
+          })
+        }
+
+        return makePlan(input)
+          .then((plan) => apply(input, plan, broadcast))
+          .then(([record]) => {
+            expect(record.outcome).toBe(outcome)
+            expect(record.sends.map((send) => send.status)).toEqual([status])
+            expect(sent).toHaveLength(2)
+            expect(sent[1]).toBe(sent[0])
+
+            return nonceOn(chain)
+          })
+          .then((nonce) => expect(nonce).toBe(mined ? 1 : 0))
+      }),
+  )
 
   it('stops only the chain whose transaction is not mined, then plans it Pending, then Live', () => {
     return Promise.all([startChain('10'), startChain('11')]).then((chains) => {
