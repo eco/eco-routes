@@ -1,0 +1,43 @@
+{
+  "source": "Blockscout REST API v2: SmartContract schema (https://docs.blockscout.com/openapi-specs/openapi.yaml), a keyless GET of eth.blockscout.com/api/v2/smart-contracts/{address} (trimmed), and the messages of blockscout/blockscout apps/block_scout_web api/v2 verification_controller.ex and fallback_controller.ex",
+  "contractVerified": {
+    "status": 200,
+    "body": {
+      "is_verified": true,
+      "is_fully_verified": false,
+      "is_partially_verified": true,
+      "is_verified_via_sourcify": false,
+      "is_verified_via_eth_bytecode_db": false,
+      "name": "Executor",
+      "compiler_version": "v0.8.27+commit.40a35a09",
+      "file_path": "contracts/Executor.sol",
+      "language": "solidity"
+    }
+  },
+  "contractNotVerified": {
+    "status": 200,
+    "body": {
+      "is_verified": false,
+      "is_fully_verified": false,
+      "is_partially_verified": false,
+      "creation_bytecode": "0x6080604052",
+      "deployed_bytecode": "0x6080604052"
+    }
+  },
+  "notIndexed": {
+    "status": 404,
+    "body": { "message": "Not found" }
+  },
+  "started": {
+    "status": 200,
+    "body": { "message": "Smart-contract verification started" }
+  },
+  "alreadyVerified": {
+    "status": 200,
+    "body": { "message": "Already verified" }
+  },
+  "challengePage": {
+    "status": 403,
+    "body": "<!DOCTYPE html><html lang=\"en-US\"><head><title>Just a moment...</title></head><body></body></html>"
+  }
+}

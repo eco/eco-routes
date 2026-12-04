@@ -1,6 +1,6 @@
 ---
 name: eco-routes-evm-release
-description: Prepare, dry-run, publish, inspect, or reproduce eco/eco-routes EVM releases, their versions, deploy tags, addresses and release assets. Use whenever an eco-routes EVM release is involved, when `release/instances.json` or `release/salts.json` changes, or when someone asks why an address moved. Deployment is a separate workflow that is not yet in the repository.
+description: Prepare, dry-run, publish, inspect, or reproduce eco/eco-routes EVM releases, their versions, deploy tags, addresses and release assets. Use whenever an eco-routes EVM release is involved, when `release/instances.json` or `release/salts.json` changes, or when someone asks why an address moved. Deploying a published release is the routes-evm-deploy skill.
 ---
 
 # Routes EVM release
@@ -167,7 +167,7 @@ The published asset set is in the table "What gets published" of `RELEASE.md`. O
 
 Report each check separately with its result. See [release-evidence.md](references/release-evidence.md) for what each check proves.
 
-Deployment is a separate workflow. It is not yet in the repository. Publication does not authorize deployment. `@eco-foundation/routes-ts` is published to npm by hand from the release assets; that is not part of a release.
+Deployment is the separate `Deploy` workflow; hand off to the [routes-evm-deploy](../routes-evm-deploy/SKILL.md) skill. Publication does not authorize deployment. `@eco-foundation/routes-ts` is published to npm by hand from the release assets; that is not part of a release.
 
 ## Reproduce
 

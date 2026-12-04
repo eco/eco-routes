@@ -1,0 +1,153 @@
+name: Verify deployment
+
+# Recovery when a deployment succeeded and explorer verification did not. Same inputs as
+# Deploy, no deployer key and no approval. `verify` plans again, requires every selected
+# instance to equal its fork replay, then checks and submits it on each explorer. Idempotent.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Deployed release to verify, without the v"
+        type: string
+        required: true
+      environment:
+        description: "Deployment environment"
+        type: choice
+        options: [production]
+        default: production
+      chains:
+        description: "all, or comma-separated chain ids from deployments/chains.json"
+        type: string
+        default: all
+      contracts:
+        description: "all, or comma-separated instance names from the release"
+        type: string
+        default: all
+      chains_ref:
+        description: "Branch, tag or commit to read deployments/chains.json from"
+        type: string
+        default: main
+
+concurrency:
+  group: verify-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  attestations: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  FOUNDRY_VERSION: "v1.5.1"
+  VERSION: ${{ inputs.version }}
+  ENVIRONMENT: ${{ inputs.environment }}
+  CHAINS: ${{ inputs.chains }}
+  CONTRACTS: ${{ inputs.contracts }}
+  ASSETS: release-assets
+  PREVIOUS: previous-assets
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate inputs
+        run: |
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          if ! [[ "$GITHUB_REF" = refs/heads/main || "$GITHUB_REF" =~ ^refs/heads/releases/[0-9]+\.[0-9]+\.x$ ]]; then
+            fail "Dispatch from main or a releases/<major>.<minor>.x branch, not ${GITHUB_REF}."
+          fi
+
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version must look like 2.13.0, without the v."
+          [ "$ENVIRONMENT" = production ] || fail "environment must be production."
+          [[ "$CHAINS" = all || "$CHAINS" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] \
+            || fail "chains must be all or comma-separated chain ids."
+          [[ "$CONTRACTS" = all || "$CONTRACTS" =~ ^[A-Z][A-Za-z0-9]*(,[A-Z][A-Za-z0-9]*)*$ ]] \
+            || fail "contracts must be all or comma-separated instance names."
+
+          for list in "$CHAINS" "$CONTRACTS"; do
+            duplicate=$(tr ',' '\n' <<< "$list" | sort | uniq -d | head -1)
+            [ -z "$duplicate" ] || fail "${duplicate} is listed twice."
+          done
+
+      - name: Checkout deploy tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/deploy/v${{ inputs.version }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Data only: nothing from this checkout is executed.
+      - name: Checkout chain settings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.chains_ref }}
+          path: chains
+          persist-credentials: false
+
+      - name: Resolve chain settings commit
+        id: chains
+        run: echo "commit=$(git -C chains rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      - name: Download the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --dir "$ASSETS"
+          previous=$(jq -r '.previousVersion // empty' "$ASSETS/release-manifest.json")
+          if [ -n "$previous" ]; then
+            gh release download "v${previous}" --repo "$GITHUB_REPOSITORY" --dir "$PREVIOUS" \
+              --pattern release-manifest.json --pattern SHA256SUMS --pattern service-addresses.json
+          fi
+
+      - name: Check the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          previous=()
+          [ ! -d "$PREVIOUS" ] || previous=(--previous "$PREVIOUS")
+          yarn -s deployer check --version "$VERSION" --release "$ASSETS" "${previous[@]}" 2>&1 \
+            | yarn -s deployer redact | tee out/check.log
+
+      - name: Verify
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
+          BLOCKSCOUT_API_KEY: ${{ secrets.BLOCKSCOUT_API_KEY }}
+          CHAINS_COMMIT: ${{ steps.chains.outputs.commit }}
+        run: |
+          previous=()
+          [ ! -d "$PREVIOUS" ] || previous=(--previous "$PREVIOUS")
+          yarn -s deployer verify --release "$ASSETS" --chains-file chains/deployments/chains.json \
+            --chains-ref "$CHAINS_COMMIT" --environment "$ENVIRONMENT" --chains "$CHAINS" \
+            --contracts "$CONTRACTS" --out out "${previous[@]}" 2>&1 \
+            | yarn -s deployer redact | tee out/verify.log
+
+      - name: Upload verification record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-v${{ inputs.version }}-${{ inputs.environment }}
+          path: out/
+          if-no-files-found: ignore

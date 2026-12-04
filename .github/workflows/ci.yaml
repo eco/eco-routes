@@ -65,3 +65,33 @@ jobs:
         uses: borales/actions-yarn@v5
         with:
           cmd: test # will run `yarn test` command
+
+  deployer:
+    name: Deployer on local chains
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: install node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "yarn"
+
+      - name: install dependencies
+        run: yarn install --frozen-lockfile
+
+      # The deploy workflow's Foundry: fork replay needs its anvil
+      - name: install foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: "v1.5.1"
+
+      - name: Deploy, fail and redeploy on two local chains
+        env:
+          DEPLOYER_E2E: "1"
+        run: npx jest scripts/deployer

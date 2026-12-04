@@ -1,0 +1,7 @@
+# The release and deploy pipeline: what is built, at which address, and what reaches chain.
+# Owners are the repository-owners group of .github/reviewers.yml.
+/.github/workflows/** @carlosfebres @re1ro @nknavkal @fish-sammy @maschad
+/scripts/release/** @carlosfebres @re1ro @nknavkal @fish-sammy @maschad
+/scripts/deployer/** @carlosfebres @re1ro @nknavkal @fish-sammy @maschad
+/release/** @carlosfebres @re1ro @nknavkal @fish-sammy @maschad
+/deployments/chains.json @carlosfebres @re1ro @nknavkal @fish-sammy @maschad

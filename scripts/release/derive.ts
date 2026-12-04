@@ -62,7 +62,7 @@ export const TRON_CREATE2 = {
 const TRON_DERIVATION_DOMAIN = 'eco-routes/tron-instance/v1'
 
 /** keccak256 of the proxy that CreateX's deployCreate3 creates first */
-const CREATE3_PROXY_INIT_CODE_HASH =
+export const CREATE3_PROXY_INIT_CODE_HASH =
   '0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f'
 
 /**
@@ -150,7 +150,7 @@ export interface DeriveInput {
 }
 
 /** JSON with sorted keys, so equal values always hash the same */
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
   if (value && typeof value === 'object') {
     const fields = Object.entries(value)

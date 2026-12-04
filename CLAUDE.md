@@ -32,7 +32,7 @@ Instead: stop, tell the human in plain language that this is a security fix and 
 
 ### Development
 
-- `forge script scripts/Deploy.s.sol --broadcast --rpc-url $RPC_URL` - Deploy contracts
+- `forge script scripts/Deploy.s.sol --broadcast --rpc-url $RPC_URL` - Deploy contracts to a local or test network. Not the production path: `Deploy.s.sol` and the other Foundry deploy scripts do not deploy at a release's addresses.
 
 ### Releases
 
@@ -53,6 +53,22 @@ Instead: stop, tell the human in plain language that this is a security fix and 
   the `Address impact` check on a pull request shows which.
 - Never commit a real version into a contract: `main` carries `0.0.0`, and
   the release build refuses stamped source.
+
+### Deployments
+
+- Production deployments go only through the manually started `Deploy`
+  workflow (`.github/workflows/deploy.yml`): a keyless `plan` job, then one
+  `deploy` job approved in the `release` environment. It deploys a published
+  release with `yarn -s deployer` (`scripts/deployer/`) from that release's
+  `deploy/v<version>` tag. `.github/workflows/verify.yml` repeats explorer
+  verification without a key.
+- `deployments/chains.json` holds per-chain operational settings and
+  deployment inputs only. Chain membership and addresses come from the
+  release (`release/topology.json`), never from the chain file or a dispatch input.
+- Skills in `skills/` describe these operations. Invoking a skill grants no
+  authority for a live operation: dispatching a workflow, approving a job,
+  publishing, tagging or sending a transaction each needs a human's explicit
+  authorization.
 
 ## Architecture Overview
 

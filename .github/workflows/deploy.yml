@@ -1,0 +1,278 @@
+name: Deploy
+
+# Deploys a published release to every listed chain under one approval. `plan` reads the
+# chains without approval or key and exports the combined plan hash. `deploy` waits for the
+# release environment's approval; its `apply` plans again and writes nothing unless that
+# plan's hash equals the approved one. Contracts and chain membership come from the release;
+# the chain file supplies only operational settings and deployment inputs.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published release to deploy, without the v"
+        type: string
+        required: true
+      environment:
+        description: "Deployment environment"
+        type: choice
+        options: [production]
+        default: production
+      chains:
+        description: "all, or comma-separated chain ids from deployments/chains.json"
+        type: string
+        default: all
+      contracts:
+        description: "all, or comma-separated instance names from the release"
+        type: string
+        default: all
+      chains_ref:
+        description: "Branch, tag or commit to read deployments/chains.json from; the plan job resolves it to a commit"
+        type: string
+        default: main
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  attestations: read
+
+# bash -eo pipefail: a failing deployer piped into redact and tee must fail the step.
+defaults:
+  run:
+    shell: bash
+
+env:
+  # anvil of this Foundry release replays every deployment on a fork. Same pin as release.yml.
+  FOUNDRY_VERSION: "v1.5.1"
+  VERSION: ${{ inputs.version }}
+  ENVIRONMENT: ${{ inputs.environment }}
+  CHAINS: ${{ inputs.chains }}
+  CONTRACTS: ${{ inputs.contracts }}
+  ASSETS: release-assets
+  PREVIOUS: previous-assets
+
+jobs:
+  # No environment and no deployer key: only the repository secret ALCHEMY_API_KEY.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      hash: ${{ steps.plan.outputs.hash }}
+      chains_commit: ${{ steps.chains.outputs.commit }}
+    steps:
+      - name: Validate inputs
+        run: |
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          if ! [[ "$GITHUB_REF" = refs/heads/main || "$GITHUB_REF" =~ ^refs/heads/releases/[0-9]+\.[0-9]+\.x$ ]]; then
+            fail "Dispatch from main or a releases/<major>.<minor>.x branch, not ${GITHUB_REF}."
+          fi
+
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version must look like 2.13.0, without the v."
+          [ "$ENVIRONMENT" = production ] || fail "environment must be production."
+          [[ "$CHAINS" = all || "$CHAINS" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] \
+            || fail "chains must be all or comma-separated chain ids."
+          [[ "$CONTRACTS" = all || "$CONTRACTS" =~ ^[A-Z][A-Za-z0-9]*(,[A-Z][A-Za-z0-9]*)*$ ]] \
+            || fail "contracts must be all or comma-separated instance names."
+
+          for list in "$CHAINS" "$CONTRACTS"; do
+            duplicate=$(tr ',' '\n' <<< "$list" | sort | uniq -d | head -1)
+            [ -z "$duplicate" ] || fail "${duplicate} is listed twice."
+          done
+
+      # The deployer runs from the release's deploy tag, never from the dispatch branch or
+      # chains_ref. `check` needs the tag's parent, the released commit.
+      - name: Checkout deploy tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/deploy/v${{ inputs.version }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Data only: nothing from this checkout is executed.
+      - name: Checkout chain settings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.chains_ref }}
+          path: chains
+          persist-credentials: false
+
+      # The deploy job reads the chain file at this exact commit, so a later push to
+      # chains_ref cannot change what was approved.
+      - name: Resolve chain settings commit
+        id: chains
+        run: echo "commit=$(git -C chains rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      # A draft is invisible to this token. `check` verifies every file, the previous
+      # release's too.
+      - name: Download the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --dir "$ASSETS"
+          previous=$(jq -r '.previousVersion // empty' "$ASSETS/release-manifest.json")
+          if [ -n "$previous" ]; then
+            gh release download "v${previous}" --repo "$GITHUB_REPOSITORY" --dir "$PREVIOUS" \
+              --pattern release-manifest.json --pattern SHA256SUMS --pattern service-addresses.json
+          fi
+
+      - name: Check the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          previous=()
+          [ ! -d "$PREVIOUS" ] || previous=(--previous "$PREVIOUS")
+          yarn -s deployer check --version "$VERSION" --release "$ASSETS" "${previous[@]}" 2>&1 \
+            | yarn -s deployer redact | tee out/check.log
+
+      - name: Plan
+        id: plan
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          CHAINS_COMMIT: ${{ steps.chains.outputs.commit }}
+        run: |
+          previous=()
+          [ ! -d "$PREVIOUS" ] || previous=(--previous "$PREVIOUS")
+          yarn -s deployer plan --release "$ASSETS" --chains-file chains/deployments/chains.json \
+            --chains-ref "$CHAINS_COMMIT" --environment "$ENVIRONMENT" --chains "$CHAINS" \
+            --contracts "$CONTRACTS" --out out "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY" 2>&1 \
+            | yarn -s deployer redact | tee out/plan.log
+
+      - name: Upload failed plan record
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-plan-v${{ inputs.version }}-${{ inputs.environment }}
+          path: out/
+          if-no-files-found: ignore
+
+  # The release environment's required reviewers approve this job after reading the plan.
+  # It holds DEPLOYER_PRIVATE_KEY; only the Apply step receives it.
+  deploy:
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      CHAINS_COMMIT: ${{ needs.plan.outputs.chains_commit }}
+    steps:
+      - name: Checkout deploy tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/deploy/v${{ inputs.version }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Checkout chain settings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.chains_commit }}
+          path: chains
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+
+      # Downloaded again: the plan hash covers the manifest, so a release changed since the
+      # plan job stops the gate.
+      - name: Download the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --dir "$ASSETS"
+          previous=$(jq -r '.previousVersion // empty' "$ASSETS/release-manifest.json")
+          if [ -n "$previous" ]; then
+            gh release download "v${previous}" --repo "$GITHUB_REPOSITORY" --dir "$PREVIOUS" \
+              --pattern release-manifest.json --pattern SHA256SUMS --pattern service-addresses.json
+          fi
+
+      - name: Check the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          previous=()
+          [ ! -d "$PREVIOUS" ] || previous=(--previous "$PREVIOUS")
+          yarn -s deployer check --version "$VERSION" --release "$ASSETS" "${previous[@]}" 2>&1 \
+            | yarn -s deployer redact | tee out/check.log
+
+      # apply plans every listed chain again and stops before any write unless the combined
+      # hash equals the approved one. It requires the key's address to be the release's deployer.
+      - name: Apply
+        id: apply
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          APPROVED: ${{ needs.plan.outputs.hash }}
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+        run: |
+          if ! [[ "$APPROVED" =~ ^0x[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::The plan job exported no plan hash."
+            exit 1
+          fi
+
+          (umask 077 && printf '%s' "$DEPLOYER_PRIVATE_KEY" > "$RUNNER_TEMP/deployer.key")
+          unset DEPLOYER_PRIVATE_KEY
+          previous=()
+          [ ! -d "$PREVIOUS" ] || previous=(--previous "$PREVIOUS")
+          yarn -s deployer apply --release "$ASSETS" --chains-file chains/deployments/chains.json \
+            --chains-ref "$CHAINS_COMMIT" --environment "$ENVIRONMENT" --chains "$CHAINS" \
+            --contracts "$CONTRACTS" --out out "${previous[@]}" \
+            --approved "$APPROVED" --key-file "$RUNNER_TEMP/deployer.key" 2>&1 \
+            | yarn -s deployer redact | tee out/apply.log
+
+      # Also after a stopped chain: the others may have deployed. A red verification never
+      # calls for a redeploy; verify.yml retries it without a key.
+      - name: Verify
+        if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+          ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
+          BLOCKSCOUT_API_KEY: ${{ secrets.BLOCKSCOUT_API_KEY }}
+        run: |
+          previous=()
+          [ ! -d "$PREVIOUS" ] || previous=(--previous "$PREVIOUS")
+          yarn -s deployer verify --release "$ASSETS" --chains-file chains/deployments/chains.json \
+            --chains-ref "$CHAINS_COMMIT" --environment "$ENVIRONMENT" --chains "$CHAINS" \
+            --contracts "$CONTRACTS" --out out "${previous[@]}" 2>&1 \
+            | yarn -s deployer redact | tee out/verify.log
+
+      - name: Delete the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deployer.key"
+
+      - name: Upload deploy record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-v${{ inputs.version }}-${{ inputs.environment }}
+          path: out/
+          if-no-files-found: ignore

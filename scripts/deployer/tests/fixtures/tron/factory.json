@@ -1,0 +1,63 @@
+{
+  "source": "api.trongrid.io wallet/getcontract 41adbad184d33775a855eb40008752a23d5da34db0, recorded 2026-12-04",
+  "abi": [
+    {
+      "name": "computeAddress",
+      "inputs": [
+        {
+          "name": "bytecodeHash",
+          "type": "bytes32"
+        },
+        {
+          "name": "salt",
+          "type": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "type": "address"
+        }
+      ],
+      "type": "Function",
+      "stateMutability": "View"
+    },
+    {
+      "name": "deploy",
+      "inputs": [
+        {
+          "name": "bytecode",
+          "type": "bytes"
+        },
+        {
+          "name": "salt",
+          "type": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "addr",
+          "type": "address"
+        }
+      ],
+      "type": "Function",
+      "stateMutability": "Nonpayable"
+    },
+    {
+      "name": "Deployed",
+      "inputs": [
+        {
+          "indexed": true,
+          "name": "addr",
+          "type": "address"
+        },
+        {
+          "indexed": true,
+          "name": "salt",
+          "type": "bytes32"
+        }
+      ],
+      "type": "Event"
+    }
+  ],
+  "bytecode": "60808060405234601557610358908161001b8239f35b600080fdfe6080604052600436101561001257600080fd5b60003560e01c8063481286e61461003757634af63f021461003257600080fd5b610195565b346100d95760407ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100d9576004356024357f410000000000000000000000000000000000000000000000000000000000000060a0523060601b60a15260b55260d55260556080526100ac607561010d565b60805160a02060405173ffffffffffffffffffffffffffffffffffffffff909116815280602081015b0390f35b600080fd5b7f4e487b7100000000000000000000000000000000000000000000000000000000600052604160045260246000fd5b601f7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe09101166080016080811067ffffffffffffffff82111761014f57604052565b6100de565b90601f7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0910116810190811067ffffffffffffffff82111761014f57604052565b346100d95760407ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126100d95760043567ffffffffffffffff81116100d957366023820112156100d95780600401359067ffffffffffffffff821161014f5760405161022b60207fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0601f8601160182610154565b82815236602484840101116100d95760006020846100d595602461025b9601838601378301015260243590610282565b60405173ffffffffffffffffffffffffffffffffffffffff90911681529081906020820190565b908092916020815191016000f59173ffffffffffffffffffffffffffffffffffffffff831680156102d4577f94bfd9af14ef450884c8a7ddb5734e2e1e14e70a1c84f0801cc5a29e34d26428600080a3565b60846040517f08c379a000000000000000000000000000000000000000000000000000000000815260206004820152602160248201527f43726561746532466163746f72793a206465706c6f796d656e74206661696c6560448201527f64000000000000000000000000000000000000000000000000000000000000006064820152fd"
+}

@@ -400,61 +400,49 @@ forge test --match-test test_fulfill
 
 ## Deployment
 
-### Deployment Commands
+### Production
 
-#### Local Development:
+Production deployments go only through the `Deploy` workflow
+(`.github/workflows/deploy.yml`). It deploys a published release (see
+[`RELEASE.md`](./RELEASE.md)) at the addresses the release fixed, to every chain the
+release lists:
+
+1. A `plan` job, without approval or key, verifies the release and its attestations,
+   replays every deployment on a fork of each chain and publishes one combined plan hash.
+2. A reviewer of the `release` environment approves the `deploy` job after reading the plan.
+   That job plans again, writes nothing unless the hash is unchanged, deploys chain by chain
+   with the release's deployer key and verifies the contracts on each chain's explorers.
+
+Chain settings (RPC network, gas, explorers, deployment inputs such as a bridge endpoint)
+live in [`deployments/chains.json`](./deployments/chains.json). Which contracts go to which
+chain, and their addresses, come only from the release. `.github/workflows/verify.yml`
+repeats only the explorer verification, without a key. The procedure, recovery included,
+is in [`skills/routes-evm-deploy`](skills/routes-evm-deploy/SKILL.md).
+
+### Local development
+
+`scripts/Deploy.s.sol` and the other Foundry deploy scripts are for local and test
+networks only. They are **not** the production path: what they deploy does not land at a
+release's addresses.
 
 ```bash
-# Deploy all contracts locally
+# Deploy all contracts to a local chain
 forge script scripts/Deploy.s.sol --broadcast --rpc-url localhost
-```
 
-#### Testnet Deployment:
-
-```bash
-# Deploy to specific testnet
-forge script scripts/Deploy.s.sol --broadcast --rpc-url $TESTNET_RPC_URL --verify
-```
-
-#### Mainnet Deployment:
-
-```bash
-# Deploy to mainnet
-forge script scripts/Deploy.s.sol --broadcast --rpc-url $MAINNET_RPC_URL --verify
-```
-
-### Cross-VM Support
-
-For cross-VM deployments (e.g., integrating with Solana), set the per-bridge
-prover lists before running the deploy script:
-
-```bash
-# Deploy with cross-VM prover support
+# With cross-VM prover support
 HYPER_CROSS_VM_PROVERS="0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef" \
-  forge script scripts/Deploy.s.sol --broadcast --rpc-url $MAINNET_RPC_URL --verify
+  forge script scripts/Deploy.s.sol --broadcast --rpc-url localhost
 ```
 
-### Environment Configuration
-
-Create `.env` file based on `.env.example`:
-
-```bash
-# RPC endpoints
-MAINNET_RPC_URL=
-TESTNET_RPC_URL=
-
-# Private keys
-DEPLOYER_PRIVATE_KEY=
-
-# Etherscan API keys for verification
-ETHERSCAN_API_KEY=
-```
+For a test network, create a `.env` file based on `.env.example` and pass its RPC URL
+instead of `localhost`.
 
 ## Agent operations skills
 
 | Skill                                                          | Use                                                                                                                          |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | [`eco-routes-evm-release`](skills/routes-evm-release/SKILL.md) | Prepare, dry-run, publish, inspect or reproduce a release; change release parameters or salts; explain why an address moved. |
+| [`eco-routes-evm-deploy`](skills/routes-evm-deploy/SKILL.md)   | Plan, approve, deploy, verify and recover a deployment of a published release; onboard a chain.                              |
 
 Invocation is not authorization to publish, dispatch, tag or deploy.
 

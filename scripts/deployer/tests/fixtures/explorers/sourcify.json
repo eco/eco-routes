@@ -1,0 +1,121 @@
+{
+  "source": "Sourcify APIv2 2.1.0 OpenAPI examples, https://sourcify.dev/server/api-docs/swagger.json; job error codes from argotorg/sourcify packages/lib-sourcify/src/SourcifyLibError.ts",
+  "contractVerified": {
+    "status": 200,
+    "body": {
+      "match": "match",
+      "creationMatch": "match",
+      "runtimeMatch": "match",
+      "chainId": "8453",
+      "address": "0x5Bb6dC1a0b5A1E4FfC1C3C7B5c2a0B0D7d0e0E0F",
+      "verifiedAt": "2026-11-30T12:00:00Z",
+      "matchId": "3266227"
+    }
+  },
+  "contractNotVerified": {
+    "status": 404,
+    "body": {
+      "match": null,
+      "creationMatch": null,
+      "runtimeMatch": null,
+      "chainId": "8453",
+      "address": "0x5Bb6dC1a0b5A1E4FfC1C3C7B5c2a0B0D7d0e0E0F"
+    }
+  },
+  "tooManyRequests": {
+    "status": 429,
+    "body": {
+      "customCode": "too_many_requests",
+      "message": "You are sending too many requests",
+      "errorId": "1ac6b91a-0605-4459-93dc-18f210a70192"
+    }
+  },
+  "verifyAccepted": {
+    "status": 202,
+    "body": { "verificationId": "72d12273-0723-448e-a9f6-f7957128efa5" }
+  },
+  "verifyAlreadyVerified": {
+    "status": 409,
+    "body": {
+      "customCode": "already_verified",
+      "message": "Contract 0x5Bb6dC1a0b5A1E4FfC1C3C7B5c2a0B0D7d0e0E0F on chain 8453 is already verified with runtimeMatch and creationMatch both being exact matches.",
+      "errorId": "23aaf52e-168a-4cfa-8463-65ddfb792efc"
+    }
+  },
+  "jobPending": {
+    "status": 200,
+    "body": {
+      "isJobCompleted": false,
+      "verificationId": "72d12273-0723-448e-a9f6-f7957128efa5",
+      "jobStartTime": "2026-11-30T12:00:00Z",
+      "contract": {
+        "match": null,
+        "creationMatch": null,
+        "runtimeMatch": null,
+        "chainId": "8453",
+        "address": "0x5Bb6dC1a0b5A1E4FfC1C3C7B5c2a0B0D7d0e0E0F"
+      }
+    }
+  },
+  "jobVerified": {
+    "status": 200,
+    "body": {
+      "isJobCompleted": true,
+      "verificationId": "72d12273-0723-448e-a9f6-f7957128efa5",
+      "jobStartTime": "2026-11-30T12:00:00Z",
+      "jobFinishTime": "2026-11-30T12:00:09Z",
+      "compilationTime": "1333",
+      "contract": {
+        "match": "match",
+        "creationMatch": "match",
+        "runtimeMatch": "match",
+        "chainId": "8453",
+        "address": "0x5Bb6dC1a0b5A1E4FfC1C3C7B5c2a0B0D7d0e0E0F",
+        "verifiedAt": "2026-11-30T12:00:09Z",
+        "matchId": "3266227"
+      }
+    }
+  },
+  "jobNoMatch": {
+    "status": 200,
+    "body": {
+      "isJobCompleted": true,
+      "verificationId": "72d12273-0723-448e-a9f6-f7957128efa5",
+      "jobStartTime": "2026-11-30T12:00:00Z",
+      "jobFinishTime": "2026-11-30T12:00:09Z",
+      "contract": {
+        "match": null,
+        "creationMatch": null,
+        "runtimeMatch": null,
+        "chainId": "8453",
+        "address": "0x5Bb6dC1a0b5A1E4FfC1C3C7B5c2a0B0D7d0e0E0F"
+      },
+      "error": {
+        "customCode": "no_match",
+        "message": "The onchain and recompiled bytecodes don't match.",
+        "errorId": "1ac6b91a-0605-4459-93dc-18f210a70192"
+      }
+    }
+  },
+  "jobNotDeployed": {
+    "status": 200,
+    "body": {
+      "isJobCompleted": true,
+      "verificationId": "249c2f4b-af6c-46a7-a72e-d079da70ac0e",
+      "jobStartTime": "2026-11-30T12:00:00Z",
+      "jobFinishTime": "2026-11-30T12:00:02Z",
+      "contract": {
+        "match": null,
+        "creationMatch": null,
+        "runtimeMatch": null,
+        "chainId": "8453",
+        "address": "0x5Bb6dC1a0b5A1E4FfC1C3C7B5c2a0B0D7d0e0E0F"
+      },
+      "error": {
+        "customCode": "contract_not_deployed",
+        "message": "Chain #8453 does not have a contract deployed at 0x5Bb6dC1a0b5A1E4FfC1C3C7B5c2a0B0D7d0e0E0F.",
+        "errorId": "f319b7fc-0286-4c23-bf1f-75996419a2ce"
+      }
+    }
+  }
+}
