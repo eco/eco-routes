@@ -13,6 +13,8 @@ export interface VerifyRecord {
   outcomes: Record<string, VerificationOutcome>
   /** Instances that are not `Live`, so were not verified */
   notLive: string[]
+  /** The chain plan's problems; any means the chain is not verified */
+  problems: string[]
 }
 
 const sleep = (ms: number): Promise<void> =>
@@ -69,6 +71,7 @@ export function verifyPlan(
 ): Promise<VerifyRecord[]> {
   const records: VerifyRecord[] = Object.values(plan.chains).map((chain) => ({
     chainId: chain.chainId,
+    problems: chain.problems,
     outcomes: {},
     notLive: chain.instances
       .filter(({ status }) => status !== 'Live')
@@ -116,13 +119,18 @@ export function verifyPlan(
     .then(() => records)
 }
 
-/** Every selected instance is live and verified on every required explorer */
+/**
+ * Every selected instance was classified, is live, and is verified on every
+ * required explorer. A chain whose plan has a problem (a failed preflight or
+ * replay classifies nothing) is never verified, even with nothing to check.
+ */
 export function isVerified(
   records: VerifyRecord[],
   settings: Record<string, ChainSettings>,
 ): boolean {
   return records.every(
-    ({ chainId, outcomes, notLive }) =>
+    ({ chainId, outcomes, notLive, problems }) =>
+      problems.length === 0 &&
       notLive.length === 0 &&
       Object.entries(outcomes).every(
         ([key, { status }]) =>

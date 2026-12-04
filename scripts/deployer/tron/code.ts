@@ -39,6 +39,7 @@ import {
   type Hex,
 } from 'viem'
 import { constructorInputs } from '../../release/args'
+import { PORTAL, PORTAL_CREATES } from '../../release/build'
 import type { Artifact, Created } from '../types'
 import type { TronNode } from './node'
 
@@ -278,8 +279,27 @@ export function endpointOf(
 }
 
 export const PORTAL_TRON = 'contracts/PortalTron.sol:PortalTron'
-const VAULT_TRON = 'contracts/vault/VaultTron.sol:VaultTron'
-const EXECUTOR = 'contracts/Executor.sol:Executor'
+/** The EVM Portal, whose creation code tells PortalTron's two children apart */
+export const EVM_PORTAL = PORTAL
+
+/**
+ * What PortalTron creates, and how each is told from the other. PortalTron's
+ * creation code embeds both children, so appearing in it binds code to the
+ * release but not to one child. The EVM Portal's creation code embeds the
+ * same Executor (one source, one compiler setting: the same bytes) and Vault
+ * instead of VaultTron. Each runtime ends in metadata that commits to its own
+ * source, so VaultTron's bytes never appear in the EVM Portal's, and the
+ * Executor's always do.
+ */
+const PORTAL_TRON_CREATES = {
+  vaultImplementation: {
+    contract: 'contracts/vault/VaultTron.sol:VaultTron',
+    inEvmPortal: false,
+  },
+  executor: { contract: PORTAL_CREATES.executor.contract, inEvmPortal: true },
+} as const
+type PortalTronChild =
+  (typeof PORTAL_TRON_CREATES)[keyof typeof PORTAL_TRON_CREATES]
 
 const PORTAL_ABI = parseAbi([
   'function executor() view returns (address)',
@@ -303,13 +323,13 @@ const SAMPLE_INTENT = [
 ] as const
 
 /**
- * Code the Portal created is released when, with every 32-byte word that
- * holds the Portal's address zeroed, it is a part of PortalTron's creation
- * code, which carries each created contract's runtime with its immutables
- * zeroed. VaultTron's and Executor's only immutable is their creator, so at
- * least one such word also binds the code to this Portal.
+ * Whether `code`, with every 32-byte word that holds the Portal's address
+ * zeroed, is a part of `creationCode`, which carries each embedded contract's
+ * runtime with its immutables zeroed. VaultTron's and Executor's only
+ * immutable is their creator, so at least one such word must be there: it
+ * binds the code to this Portal.
  */
-function isCreatedBy(code: Hex, portal: Address, creationCode: Hex): boolean {
+function isEmbeddedIn(code: Hex, portal: Address, creationCode: Hex): boolean {
   const word = pad(portal.toLowerCase() as Hex).slice(2)
   const parts = code.slice(2).toLowerCase().split(word)
   const masked = parts.join('0'.repeat(64))
@@ -326,6 +346,26 @@ function isCreatedBy(code: Hex, portal: Address, creationCode: Hex): boolean {
   }
 
   return false
+}
+
+/** Why `code` is not the child of this Portal it is read as */
+function childProblem(
+  code: Hex,
+  portal: Address,
+  child: PortalTronChild,
+  creationCodes: { portalTron: Hex; evmPortal: Hex },
+): string | undefined {
+  if (!isEmbeddedIn(code, portal, creationCodes.portalTron)) {
+    return 'is not code this Portal created'
+  }
+
+  if (
+    isEmbeddedIn(code, portal, creationCodes.evmPortal) !== child.inEvmPortal
+  ) {
+    return 'is the code of the other contract this Portal creates'
+  }
+
+  return undefined
 }
 
 /** Where Clones.predict puts the vault for `salt` when the Portal clones `implementation` */
@@ -360,13 +400,13 @@ function vaultAddress(
  * on its deployment transaction, so they are read, not predicted: the
  * executor from `executor()`, the vault implementation as the one address
  * among the Portal's immutables from which `intentVaultAddress` derives. Each
- * must have code the Portal created (`isCreatedBy`).
+ * must have the code of that child of this Portal (`childProblem`).
  */
 export function portalCreations(input: {
   node: TronNode
   caller: Address
   portal: Address
-  creationCode: Hex
+  creationCodes: { portalTron: Hex; evmPortal: Hex }
   proxyCreationCode: Hex
   immutables: Hex[]
 }): Promise<{ created: Created[]; problems: string[] }> {
@@ -393,13 +433,19 @@ export function portalCreations(input: {
         return answer.output
       })
 
-  const created = (contract: string, address: Address) =>
-    node.code(address).then((code) => ({
-      created: { contract, address, runtimeCodeHash: keccak256(code) },
-      problems: isCreatedBy(code, portal, input.creationCode)
-        ? []
-        : [`${contract} at ${address} is not code this Portal created`],
-    }))
+  const created = (child: PortalTronChild, address: Address) =>
+    node.code(address).then((code) => {
+      const problem = childProblem(code, portal, child, input.creationCodes)
+
+      return {
+        created: {
+          contract: child.contract,
+          address,
+          runtimeCodeHash: keccak256(code),
+        },
+        problems: problem ? [`${child.contract} at ${address} ${problem}`] : [],
+      }
+    })
 
   return Promise.all([
     read('executor'),
@@ -429,8 +475,8 @@ export function portalCreations(input: {
       }
 
       return Promise.all([
-        created(VAULT_TRON, implementations[0]),
-        created(EXECUTOR, executor),
+        created(PORTAL_TRON_CREATES.vaultImplementation, implementations[0]),
+        created(PORTAL_TRON_CREATES.executor, executor),
       ]).then((results) => ({
         created: results.map((result) => result.created),
         problems: results.flatMap((result) => result.problems),

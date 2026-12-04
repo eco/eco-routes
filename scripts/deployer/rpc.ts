@@ -9,6 +9,8 @@ import { describeError } from './redact'
 
 export function readClient(url: string): PublicClient {
   return createPublicClient({
+    // Confirmations and stall detection need the chain's current block, not a cached one
+    cacheTime: 0,
     transport: http(url, { retryCount: 6, retryDelay: 500, timeout: 30_000 }),
   })
 }

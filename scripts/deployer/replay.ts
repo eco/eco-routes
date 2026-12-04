@@ -41,6 +41,9 @@ export interface ReplayResult {
   created: Record<Address, Hex>
 }
 
+/** How long anvil may take to listen before the plan gives up on the chain */
+const ANVIL_START_MS = 60_000
+
 /**
  * Starts anvil on a port it picks itself, so concurrent chains and forks
  * cannot race for one, and resolves once it listens.
@@ -54,13 +57,21 @@ export function startAnvil(
 
   return new Promise((resolve, reject) => {
     let output = ''
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(new Error(`anvil did not listen within ${ANVIL_START_MS / 1000}s`))
+    }, ANVIL_START_MS)
 
-    child.once('exit', (code) => reject(new Error(`anvil exited with ${code}`)))
+    child.once('exit', (code) => {
+      clearTimeout(timer)
+      reject(new Error(`anvil exited with ${code}`))
+    })
     child.stdout?.on('data', (chunk: Buffer) => {
       output += chunk.toString('utf8')
       const listening = output.match(/Listening on (\S+)/)
 
       if (listening) {
+        clearTimeout(timer)
         child.stdout?.removeAllListeners('data')
         child.stdout?.resume()
         resolve({ child, url: `http://${listening[1]}` })
@@ -254,41 +265,47 @@ export class Fork {
   ): Promise<ReplayResult> {
     const { address } = target.record
 
-    return request<Hex>(this.url, 'eth_sendTransaction', [
-      {
-        from: deployer,
-        to: target.call.to,
-        data: target.call.data,
-        gas: toHex(30_000_000),
-      },
-    ])
-      .then((hash) =>
-        Promise.all([
-          publicClient.waitForTransactionReceipt({ hash }),
-          request<PrestateDiff>(this.url, 'debug_traceTransaction', [
-            hash,
-            { tracer: 'prestateTracer', tracerConfig: { diffMode: true } },
-          ]),
-        ]),
-      )
-      .then(([receipt, diff]) =>
-        Promise.all([
-          publicClient.getCode({ address }),
-          ...target.created.map((created) =>
-            publicClient.getCode({ address: created.address }),
+    // No gas limit: the fork estimates it within the pinned block's gas limit,
+    // so a small-block chain (HyperEVM) replays what fits it
+    return (
+      request<Hex>(this.url, 'eth_sendTransaction', [
+        { from: deployer, to: target.call.to, data: target.call.data },
+      ])
+        // Trace only once mined: anvil hands a trace of a transaction it does
+        // not hold yet to the forked RPC, which knows nothing of it
+        .then((hash) =>
+          publicClient.waitForTransactionReceipt({ hash }).then((receipt) =>
+            request<PrestateDiff | null>(this.url, 'debug_traceTransaction', [
+              hash,
+              { tracer: 'prestateTracer', tracerConfig: { diffMode: true } },
+            ]).then((diff) => {
+              if (!diff?.post) {
+                throw new Error(`the fork returned no state diff for ${hash}`)
+              }
+
+              return [receipt, diff] as const
+            }),
           ),
-        ]).then(([code, ...createdCodes]) =>
-          summarize(receipt.status, receipt.gasUsed, diff, {
-            address,
-            code: code ?? '0x',
-            created: target.created.map(({ address: at }, index) => [
-              at,
-              createdCodes[index] ?? '0x',
-            ]),
-            ignored: [deployer, target.call.to],
-          }),
-        ),
-      )
+        )
+        .then(([receipt, diff]) =>
+          Promise.all([
+            publicClient.getCode({ address }),
+            ...target.created.map((created) =>
+              publicClient.getCode({ address: created.address }),
+            ),
+          ]).then(([code, ...createdCodes]) =>
+            summarize(receipt.status, receipt.gasUsed, diff, {
+              address,
+              code: code ?? '0x',
+              created: target.created.map(({ address: at }, index) => [
+                at,
+                createdCodes[index] ?? '0x',
+              ]),
+              ignored: [deployer, target.call.to],
+            }),
+          ),
+        )
+    )
   }
 }
 

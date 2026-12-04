@@ -6,6 +6,8 @@ import {
   applyPlan,
   assertApproved,
   broadcastRaw,
+  confirmed,
+  RejectedError,
   TransportError,
   type Broadcast,
 } from '../apply'
@@ -93,10 +95,69 @@ function apply(input: PlanInput, plan: Plan, broadcast?: Broadcast) {
   })
 }
 
+/** Every chain's problems, so a failure shows why the plan cannot be approved */
+const problemsOf = (plan: Plan): string[] =>
+  Object.values(plan.chains).flatMap(({ chainId, problems }) =>
+    problems.map((problem) => `${chainId}: ${problem}`),
+  )
+
 const nonceOn = (chain: LocalChain): Promise<number> =>
   createPublicClient({ transport: http(chain.url) }).getTransactionCount({
     address: DEPLOYER,
   })
+
+it('distinguishes an HTTP gateway error from a node refusal', () => {
+  const fetchResponse = jest.spyOn(globalThis, 'fetch')
+  fetchResponse
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'gateway timeout' }), {
+        status: 400,
+      }),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          error: { code: -32000, message: 'refused' },
+        }),
+        { status: 400 },
+      ),
+    )
+
+  return expect(broadcastRaw('https://rpc.invalid', '0x'))
+    .rejects.not.toBeInstanceOf(RejectedError)
+    .then(() =>
+      expect(broadcastRaw('https://rpc.invalid', '0x')).rejects.toBeInstanceOf(
+        RejectedError,
+      ),
+    )
+    .finally(() => fetchResponse.mockRestore())
+})
+
+it('does not count replies from lagging replicas as confirmation progress', () => {
+  const heights = [5n, 4n, 5n, 4n, 6n]
+  let time = 0
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => time)
+
+  return expect(
+    confirmed(
+      {
+        latestBlock: () => {
+          time += 1
+
+          return Promise.resolve(heights.shift() ?? 6n)
+        },
+        confirmations: 3,
+        stallMs: 2,
+        pollMs: 0,
+      },
+      4n,
+    ),
+  )
+    .rejects.toMatchObject({ outcome: 'unknown' })
+    .finally(() => clock.mockRestore())
+})
 
 describeE2e('deploy on local chains', () => {
   const built = release(checkout(), '1.0.0')
@@ -106,7 +167,7 @@ describeE2e('deploy on local chains', () => {
       const input = inputOf(built, chains)
 
       return makePlan(input).then((plan) => {
-        expect(plan.approvable).toBe(true)
+        expect(problemsOf(plan)).toEqual([])
         expect(statuses(plan)).toEqual({
           '10': { Portal: 'New', HyperProver: 'New', AggregatorProver: 'New' },
           '11': { Portal: 'New' },
@@ -143,8 +204,122 @@ describeE2e('deploy on local chains', () => {
               address: built.addresses.production.HyperProver.address,
             })
           })
-          .then((code) => expect(code ?? '0x').toBe('0x'))
+          .then((code) => {
+            expect(code ?? '0x').toBe('0x')
+
+            // A rotation's shape: only the aggregator selected, on top of its live member
+            return makePlan(
+              inputOf(built, [chains[0]], undefined, {
+                contracts: 'AggregatorProver',
+              }),
+            )
+          })
+          .then((rotation) =>
+            expect(statuses(rotation)).toEqual({
+              '10': { AggregatorProver: 'Live' },
+            }),
+          )
+          .then(() => {
+            const file = chainsFile(built, [chains[0]], {
+              '10': {
+                HyperProver: {
+                  mailbox: '0x00000000000000000000000000000000000000bb',
+                },
+              },
+            })
+
+            return makePlan(
+              inputOf(built, [chains[0]], file, {
+                contracts: 'AggregatorProver',
+              }),
+            )
+          })
+          .then((plan) => {
+            expect(plan.approvable).toBe(false)
+            expect(problemsOf(plan)).toEqual([
+              '10: AggregatorProver: Unsupported (depends on HyperProver, which is Foreign here and not selected)',
+            ])
+          })
       })
+    })
+  })
+
+  it('plans on a chain whose blocks are smaller than any fixed replay gas limit', () => {
+    return startChain('11', true, ['--gas-limit', '1000000']).then((chain) =>
+      makePlan(inputOf(built, [chain])).then((plan) => {
+        expect(problemsOf(plan)).toEqual([])
+        expect(statuses(plan)).toEqual({ '11': { Portal: 'New' } })
+      }),
+    )
+  })
+
+  it('caps signed gas padding and ignores gas fees in a verify-only plan', () =>
+    startChain('11', true, ['--gas-limit', '350216']).then((chain) => {
+      const input = inputOf(built, [chain])
+
+      return makePlan(input)
+        .then((plan) => {
+          expect(
+            (BigInt(plan.chains['11'].instances[0].gasUsed) * 130n) / 100n,
+          ).toBeGreaterThan(350216n)
+
+          return apply(input, plan)
+        })
+        .then(([record]) => {
+          expect(record.outcome).toBe('done')
+          const node = createTestClient({
+            mode: 'anvil',
+            transport: http(chain.url),
+          })
+
+          return node
+            .setNextBlockBaseFeePerGas({ baseFeePerGas: 51_000_000_000n })
+            .then(() => node.mine({ blocks: 1 }))
+        })
+        .then(() => makePlan(input))
+        .then((plan) => {
+          expect(problemsOf(plan)).toEqual([])
+          expect(statuses(plan)).toEqual({ '11': { Portal: 'Live' } })
+        })
+    }))
+
+  it('leaves the outcome unknown when the node gives no conclusive answer', () => {
+    const garbled: Broadcast = () =>
+      Promise.reject(new Error('HTTP 400 without a JSON-RPC answer'))
+
+    return startChain('11').then((chain) => {
+      const input = inputOf(built, [chain])
+
+      return makePlan(input)
+        .then((plan) => apply(input, plan, garbled))
+        .then(([record]) => {
+          expect(record.outcome).toBe('unknown')
+          expect(record.sends.map(({ status }) => status)).toEqual(['unknown'])
+        })
+    })
+  })
+
+  it('stops with an unknown outcome when a mined chain stops before its confirmations', () => {
+    return startChain('11').then((chain) => {
+      const file = chainsFile(built, [chain])
+      file.production['11'].confirmations = 2
+      const input = inputOf(built, [chain], file)
+
+      return makePlan(input)
+        .then((plan) => apply(input, plan))
+        .then(([record]) => {
+          expect(record.outcome).toBe('unknown')
+          expect(record.reason).toContain('before 2 confirmations')
+
+          return createTestClient({
+            mode: 'anvil',
+            transport: http(chain.url),
+          }).mine({ blocks: 1 })
+        })
+        .then(() => makePlan(input))
+        .then((plan) =>
+          expect(statuses(plan)).toEqual({ '11': { Portal: 'Live' } }),
+        )
     })
   })
 

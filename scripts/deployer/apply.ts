@@ -7,6 +7,7 @@
  */
 import * as fs from 'fs'
 import {
+  isHex,
   keccak256,
   parseGwei,
   type Address,
@@ -31,10 +32,17 @@ import type {
   Plan,
 } from './types'
 
-/** Sends signed bytes; throws a `TransportError` when no response came back */
+/**
+ * Sends signed bytes. Throws a `TransportError` when no response came back,
+ * a `RejectedError` when the node answered with a JSON-RPC error; anything
+ * else leaves open whether the bytes reached the network.
+ */
 export type Broadcast = (url: string, raw: Hex) => Promise<Hex>
 
 export class TransportError extends Error {}
+
+/** The node refused the transaction; it was not sent */
+export class RejectedError extends Error {}
 
 export interface ApplyContext {
   release: LoadedRelease
@@ -73,13 +81,54 @@ export const broadcastRaw: Broadcast = (url, raw) =>
         throw new TransportError(`HTTP ${response.status}`)
       }
 
-      return response.json()
+      return response.json().catch(() => {
+        throw new Error(`HTTP ${response.status} without a JSON-RPC answer`)
+      })
     })
-    .then((body: { result?: Hex; error?: { message?: string } }) => {
-      if (body.error) throw new Error(body.error.message ?? 'rejected')
+    .then(answerOf)
 
-      return body.result ?? '0x'
-    })
+/**
+ * A node's answer to eth_sendRawTransaction. Only a JSON-RPC error proves the
+ * bytes were refused; any other body (a gateway's, a proxy's) proves nothing.
+ */
+function answerOf(body: unknown): Hex {
+  if (
+    typeof body !== 'object' ||
+    body === null ||
+    !(
+      'jsonrpc' in body &&
+      body.jsonrpc === '2.0' &&
+      'id' in body &&
+      body.id === 1
+    )
+  ) {
+    throw new Error('the answer is not a JSON-RPC response')
+  }
+
+  if (
+    'error' in body &&
+    typeof body.error === 'object' &&
+    body.error !== null &&
+    'code' in body.error &&
+    typeof body.error.code === 'number'
+  ) {
+    throw new RejectedError(
+      'message' in body.error && typeof body.error.message === 'string'
+        ? body.error.message
+        : `JSON-RPC error ${body.error.code}`,
+    )
+  }
+
+  if (
+    'result' in body &&
+    typeof body.result === 'string' &&
+    isHex(body.result)
+  ) {
+    return body.result
+  }
+
+  throw new Error('the JSON-RPC answer has neither a result nor an error')
+}
 
 /** The signer must be the deployer every address of the release was derived for */
 export function signerOf(
@@ -199,24 +248,26 @@ function broadcastOnce(
 
       if (/already known/i.test(message)) return undefined
 
+      // A lagging node may report the nonce used before it has our receipt
       if (/nonce too low/i.test(message)) {
         return run.client
           .getTransactionReceipt({ hash })
           .then(() => undefined)
           .catch(() => {
             throw new ChainStop(
-              'stopped',
+              'unknown',
               `nonce too low without a receipt: ${message}`,
             )
           })
       }
 
-      throw error instanceof TransportError
-        ? new ChainStop(
+      // Only a node's JSON-RPC answer proves the bytes were refused
+      throw error instanceof RejectedError
+        ? new ChainStop('stopped', `rejected before sending: ${message}`)
+        : new ChainStop(
             'unknown',
-            `no answer after ${SEND_ATTEMPTS} sends: ${message}`,
+            `no conclusive answer after ${attempt} sends: ${message}`,
           )
-        : new ChainStop('stopped', `rejected before sending: ${message}`)
     })
 }
 
@@ -237,13 +288,42 @@ function receiptOf(run: EvmApply, hash: Hex, deadline: number) {
   })
 }
 
-function confirmed(run: EvmApply, block: bigint): Promise<void> {
-  return read('block number', () => run.client.getBlockNumber()).then(
-    (latest) =>
-      latest - block + 1n >= BigInt(run.settings.confirmations)
-        ? undefined
-        : sleep(run.pollMs).then(() => confirmed(run, block)),
-  )
+/** What waiting for confirmations needs of a chain */
+export interface ConfirmationWait {
+  latestBlock: () => Promise<bigint>
+  confirmations: number
+  stallMs: number
+  pollMs: number
+}
+
+/**
+ * Waits for the chain's confirmations. A chain that makes no new highest
+ * block for its receipt timeout leaves the outcome unknown instead of holding
+ * the job; a lower block from a lagging replica is not progress.
+ */
+export function confirmed(
+  wait: ConfirmationWait,
+  block: bigint,
+  highest = block,
+  stalledSince = Date.now(),
+): Promise<void> {
+  return read('block number', wait.latestBlock).then((latest) => {
+    if (latest - block + 1n >= BigInt(wait.confirmations)) return undefined
+
+    const isProgress = latest > highest
+    const since = isProgress ? Date.now() : stalledSince
+
+    if (Date.now() - since >= wait.stallMs) {
+      throw new ChainStop(
+        'unknown',
+        `mined in block ${block}; the chain stopped at block ${highest} before ${wait.confirmations} confirmations`,
+      )
+    }
+
+    return sleep(wait.pollMs).then(() =>
+      confirmed(wait, block, isProgress ? latest : highest, since),
+    )
+  })
 }
 
 function updateSend(run: EvmApply, send: Send, status: Send['status']): void {
@@ -349,17 +429,29 @@ function sign(
   const { account, settings, chain } = run
   const maxFeePerGas = parseGwei(String(gas.maxFeePerGasGwei))
   const priority = parseGwei(String(gas.maxPriorityFeePerGasGwei))
+  const replayed = BigInt(instance.gasUsed)
+  const padded = gasLimit(replayed, gas.limitMultiplierPercent)
 
-  return account
-    .signTransaction({
-      type: 'eip1559',
-      chainId: Number(chain.chainId),
-      nonce,
-      to: chain.factory.address,
-      data: callDataOf(instance, run),
-      gas: gasLimit(BigInt(instance.gasUsed), gas.limitMultiplierPercent),
-      maxFeePerGas,
-      maxPriorityFeePerGas: priority < maxFeePerGas ? priority : maxFeePerGas,
+  // The padding never takes a deployment the replay fit into a block past the block's limit
+  return read('block', () => run.client.getBlock())
+    .then((block) => {
+      if (block.gasLimit < replayed) {
+        throw new ChainStop(
+          'stopped',
+          `${instance.instance}: the latest block gas limit is below the replayed gas use`,
+        )
+      }
+
+      return account.signTransaction({
+        type: 'eip1559',
+        chainId: Number(chain.chainId),
+        nonce,
+        to: chain.factory.address,
+        data: callDataOf(instance, run),
+        gas: padded < block.gasLimit ? padded : block.gasLimit,
+        maxFeePerGas,
+        maxPriorityFeePerGas: priority < maxFeePerGas ? priority : maxFeePerGas,
+      })
     })
     .then((raw) => {
       const hash = keccak256(raw)
@@ -402,8 +494,27 @@ function sign(
             )
           }
 
-          return confirmed(run, receipt.blockNumber)
+          // From here the deployment is mined: any failure to confirm or
+          // read it back is an unknown outcome, never a reason to resend
+          return confirmed(
+            {
+              latestBlock: () => run.client.getBlockNumber(),
+              confirmations: run.settings.confirmations,
+              stallMs: run.settings.receiptTimeoutSeconds * 1000,
+              pollMs: run.pollMs,
+            },
+            receipt.blockNumber,
+          )
             .then(() => isDeployed(run.client, instance))
+            .catch((error) => {
+              updateSend(run, send, 'unknown')
+              throw error instanceof ChainStop
+                ? error
+                : new ChainStop(
+                    'unknown',
+                    `${instance.instance}: mined in ${hash}, then ${describeError(error)}`,
+                  )
+            })
             .then((isLive) => {
               if (!isLive) {
                 updateSend(run, send, 'failed')

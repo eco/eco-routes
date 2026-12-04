@@ -115,6 +115,10 @@ run('Tron deployment on a local node', () => {
       '-p',
       '9090:9090',
       'tronbox/tre',
+      'sh',
+      '-c',
+      // tronbox/tre builds transactions that expire after 12 h; mainnet's java-tron default is 60 s
+      "sed -i 's/^trx.expiration.timeInMilliseconds = .*/trx.expiration.timeInMilliseconds = 60000/' FullNode/fullnode.conf && exec ./quickstart v2.0.0",
     ])
 
     return untilReady(90)
@@ -189,6 +193,8 @@ run('Tron deployment on a local node', () => {
           'AggregatorProver',
           'AggregatorProver',
         ),
+        // Tells PortalTron's Executor from its VaultTron
+        'contracts/Portal.sol:Portal': artifact('Portal', 'Portal'),
       },
       proxyCreationCode: artifact('Proxy', 'Proxy').bytecode.object,
     })

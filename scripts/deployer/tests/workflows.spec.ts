@@ -1,11 +1,14 @@
-import { spawnSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import * as fs from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 import { parse } from 'yaml'
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
 const KEY = 'DEPLOYER_PRIVATE_KEY'
 const KEY_FILE = '"$RUNNER_TEMP/deployer.key"'
+const TAG_CHECK = 'Check the deploy tag'
+const CHAINS_CHECK = 'Resolve chain settings commit'
 const DEPLOY_TAG = 'refs/tags/deploy/v${{ inputs.version }}'
 const INPUTS = ['version', 'environment', 'chains', 'contracts', 'chains_ref']
 const WORKFLOWS = ['deploy.yml', 'verify.yml']
@@ -22,6 +25,7 @@ interface Step {
 
 interface Job {
   environment?: string
+  'timeout-minutes'?: number
   outputs?: Record<string, string>
   env?: Record<string, string>
   steps: Step[]
@@ -105,8 +109,8 @@ const onlyApplyReceivesKey: Rule = (workflow) => {
 const keyFileDeletedAlways: Rule = (workflow) => {
   const steps = workflow.jobs.deploy.steps
   const apply = steps.findIndex((step) => step.name === 'Apply')
-  const deletions = steps.filter((step) =>
-    step.run?.includes(`rm -f ${KEY_FILE}`),
+  const deletions = steps.filter(
+    (step) => step.name !== 'Apply' && step.run?.includes(`rm -f ${KEY_FILE}`),
   )
   const run = steps[apply]?.run ?? ''
 
@@ -119,6 +123,17 @@ const keyFileDeletedAlways: Rule = (workflow) => {
       ...violate(steps.indexOf(step) < apply, `${step.name} precedes Apply`),
     ]),
   ]
+}
+
+/** The key is gone when Apply ends, before Verify receives the explorer keys */
+const applyDeletesKeyOnExit: Rule = (workflow) => {
+  const run = findStep(workflow.jobs.deploy, 'Apply').run ?? ''
+  const trap = run.indexOf(`trap 'rm -f ${KEY_FILE}' EXIT`)
+
+  return violate(
+    trap < 0 || trap > run.indexOf(`> ${KEY_FILE}`),
+    'Apply leaves the key file to later steps',
+  )
 }
 
 const applyGatedOnPlanHash: Rule = (workflow) => {
@@ -236,8 +251,8 @@ const runsFromDeployTag: Rule = (workflow) =>
       ...violate(
         tag?.with?.ref !== DEPLOY_TAG ||
           tag.with.path !== undefined ||
-          tag.with['fetch-depth'] !== 2,
-        `${name} does not check out the deploy tag with its parent`,
+          tag.with['fetch-depth'] !== 0,
+        `${name} does not check out the deploy tag with its history`,
       ),
       ...violate(
         others.some((step) => step.with?.path !== 'chains'),
@@ -250,6 +265,45 @@ const runsFromDeployTag: Rule = (workflow) =>
       ),
     ]
   })
+
+/** No code from the tag runs before the tag's parent and content are checked */
+const checksDeployTagFirst: Rule = (workflow) =>
+  Object.entries(workflow.jobs).flatMap(([name, job]) => {
+    const names = job.steps.map((step) => step.name)
+    const checkout = names.indexOf('Checkout deploy tag')
+
+    return violate(
+      checkout < 0 || names.indexOf(TAG_CHECK) !== checkout + 1,
+      `${name} does not check the deploy tag right after checking it out`,
+    )
+  })
+
+const reviewsChainSettings: Rule = (workflow) => {
+  const resolving = Object.entries(workflow.jobs).filter(([, job]) =>
+    job.steps.some((step) => step.id === 'chains'),
+  )
+
+  return [
+    ...violate(resolving.length === 0, 'no job resolves chains_ref'),
+    ...resolving.flatMap(([name, job]) => [
+      ...violate(
+        findStep(job, 'Checkout chain settings').with?.['fetch-depth'] !== 0,
+        `${name} cannot see the history of main`,
+      ),
+      ...violate(
+        !findStep(job, CHAINS_CHECK).run?.includes(
+          'merge-base --is-ancestor "$commit"',
+        ),
+        `${name} accepts unreviewed chain settings`,
+      ),
+    ]),
+  ]
+}
+
+const boundsEveryJob: Rule = (workflow) =>
+  Object.entries(workflow.jobs).flatMap(([name, job]) =>
+    violate(!((job['timeout-minutes'] ?? 0) > 0), `${name} has no timeout`),
+  )
 
 const takesReleaseInputsOnly: Rule = (workflow) =>
   violate(
@@ -329,6 +383,13 @@ const deployRules: Array<[string, Rule, (workflow: Workflow) => void]> = [
     keyFileDeletedAlways,
     mutateStep('deploy', 'Delete the key file', (step) => {
       step.if = 'success()'
+    }),
+  ],
+  [
+    'Apply deletes the key file when it ends',
+    applyDeletesKeyOnExit,
+    mutateStep('deploy', 'Apply', (step) => {
+      step.run = step.run?.replace(/^ *trap .*\n/m, '')
     }),
   ],
   [
@@ -426,6 +487,37 @@ const sharedRules: Array<[string, Rule, (workflow: Workflow) => void]> = [
       }
     },
   ],
+  [
+    'checks the deploy tag before any of its code runs',
+    checksDeployTagFirst,
+    (workflow) => {
+      const [job] = Object.values(workflow.jobs)
+      const check = job.steps.findIndex((step) => step.name === TAG_CHECK)
+      job.steps.push(...job.steps.splice(check, 1))
+    },
+  ],
+  [
+    'reads chain settings only from a commit of main',
+    reviewsChainSettings,
+    (workflow) => {
+      const job = Object.values(workflow.jobs).find((j) =>
+        j.steps.some((step) => step.id === 'chains'),
+      )
+      const step = job?.steps.find((s) => s.name === CHAINS_CHECK)
+
+      if (step) {
+        step.run =
+          'echo "commit=$(git -C chains rev-parse HEAD)" >> "$GITHUB_OUTPUT"'
+      }
+    },
+  ],
+  [
+    'bounds every job with a timeout',
+    boundsEveryJob,
+    (workflow) => {
+      delete Object.values(workflow.jobs)[0]['timeout-minutes']
+    },
+  ],
 ]
 
 describe.each(WORKFLOWS)('%s', (file) => {
@@ -457,6 +549,182 @@ describe('verify.yml', () => {
       findStep(load('deploy.yml').jobs.plan, 'Validate inputs').run,
     )
   })
+
+  it('checks the deploy tag and chain settings exactly as deploy.yml does', () => {
+    const { plan, deploy } = load('deploy.yml').jobs
+    const tagChecks = [plan, deploy, verify.jobs.verify].map(
+      (job) => findStep(job, TAG_CHECK).run,
+    )
+
+    expect(new Set(tagChecks).size).toBe(1)
+    expect(findStep(verify.jobs.verify, CHAINS_CHECK).run).toBe(
+      findStep(plan, CHAINS_CHECK).run,
+    )
+  })
+})
+
+describe('the review checks', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-review-'))
+  const source = path.join(root, 'source')
+  const checkout = path.join(root, 'checkout')
+  const plan = load('deploy.yml').jobs.plan
+  const commits: Record<string, string> = {}
+
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    ).trim()
+
+  /** Commits `files`, each written with the message as content, on top of `base` */
+  const commitOn = (base: string, files: string[], message: string) => {
+    git(source, 'checkout', '-q', '--detach', base)
+    files.forEach((file) => {
+      fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true })
+      fs.writeFileSync(path.join(source, file), message)
+    })
+    git(source, 'add', '-A')
+    git(source, 'commit', '-qm', message)
+
+    return git(source, 'rev-parse', 'HEAD')
+  }
+
+  const run = (name: string, cwd: string, env: NodeJS.ProcessEnv) =>
+    spawnSync(
+      'bash',
+      ['-eo', 'pipefail', '-c', findStep(plan, name).run ?? 'exit 99'],
+      {
+        cwd,
+        env: { ...process.env, ...env },
+        encoding: 'utf8',
+      },
+    )
+
+  beforeAll(() => {
+    git(root, 'init', '-q', '-b', 'main', 'source')
+    git(source, 'commit', '-q', '--allow-empty', '-m', 'root')
+    commits.main = commitOn(
+      'HEAD',
+      [
+        'contracts/Portal.sol',
+        'scripts/deployer/cli.ts',
+        'deployments/chains.json',
+      ],
+      'main',
+    )
+    git(source, 'branch', '-f', 'main', commits.main)
+    const branches: Array<[string, string]> = [
+      ['maintenance', 'releases/1.2.x'],
+      ['feature', 'feat/chains'],
+      ['lookalike', 'releases/1.2.x-hotfix'],
+    ]
+    branches.forEach(([name, branch]) => {
+      commits[name] = commitOn(commits.main, ['deployments/chains.json'], name)
+      git(source, 'branch', branch, commits[name])
+    })
+    const stamped = ['contracts/Portal.sol', 'release/addresses.json']
+    const tags: Array<[string, string, string[]]> = [
+      ['1.0.0', commits.main, stamped],
+      ['1.2.1', commits.maintenance, stamped],
+      ['1.1.0', commits.main, [...stamped, 'scripts/deployer/cli.ts']],
+      ['1.1.1', commits.main, ['release/topology.json']],
+      ['1.1.2', commits.feature, stamped],
+      ['1.1.3', commits.lookalike, stamped],
+      ['1.1.5', commits.main, [...stamped, 'contracts/tools/deploy.ts']],
+    ]
+    tags.forEach(([version, base, files]) =>
+      git(source, 'tag', `deploy/v${version}`, commitOn(base, files, version)),
+    )
+    git(source, 'checkout', '-q', '--detach', commits.main)
+    git(source, 'mv', 'scripts/deployer/cli.ts', 'contracts/cli.ts')
+    git(source, 'commit', '-qm', 'rename')
+    git(source, 'tag', 'deploy/v1.1.4')
+    git(source, 'checkout', '-q', 'main')
+    git(root, 'clone', '-q', 'source', 'checkout')
+    git(root, 'clone', '-q', 'source', 'chains')
+  })
+
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+
+  const checkTag = (version: string) => {
+    git(checkout, 'checkout', '-q', '--detach', `deploy/v${version}`)
+
+    return run(TAG_CHECK, checkout, { VERSION: version })
+  }
+
+  it.each([
+    ['main', '1.0.0'],
+    ['a maintenance branch', '1.2.1'],
+  ])('accepts a deploy tag that stamps a commit of %s', (_, version) => {
+    expect(checkTag(version).status).toBe(0)
+  })
+
+  it.each([
+    ['changes the deployer', '1.1.0', 'scripts/deployer/cli.ts'],
+    ['changes another release file', '1.1.1', 'release/topology.json'],
+    ['renames code into contracts/', '1.1.4', 'scripts/deployer/cli.ts'],
+    ['adds code that is not Solidity', '1.1.5', 'contracts/tools/deploy.ts'],
+    ['stamps a feature branch', '1.1.2', 'does not stamp a commit of main'],
+    ['stamps a look-alike branch', '1.1.3', 'does not stamp a commit of main'],
+  ])('rejects a deploy tag that %s', (_, version, message) => {
+    const result = checkTag(version)
+
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain(message)
+  })
+
+  it('fails when the tag cannot be diffed', () => {
+    const shim = path.join(root, 'shim')
+    fs.mkdirSync(shim, { recursive: true })
+    fs.writeFileSync(
+      path.join(shim, 'git'),
+      `#!/bin/sh\n[ "$1" = diff ] && exit 2\nPATH='${process.env.PATH}' exec git "$@"\n`,
+      { mode: 0o755 },
+    )
+    git(checkout, 'checkout', '-q', '--detach', 'deploy/v1.0.0')
+
+    const result = run(TAG_CHECK, checkout, {
+      VERSION: '1.0.0',
+      PATH: `${shim}:${process.env.PATH}`,
+    })
+
+    expect(result.status).toBe(2)
+  })
+
+  const resolveChains = (name: string) => {
+    const output = path.join(root, `output-${name}`)
+    git(path.join(root, 'chains'), 'checkout', '-q', '--detach', commits[name])
+
+    return {
+      result: run(CHAINS_CHECK, root, {
+        CHAINS_REF: name,
+        GITHUB_OUTPUT: output,
+      }),
+      output,
+    }
+  }
+
+  it('resolves chain settings from a commit of main', () => {
+    const { result, output } = resolveChains('main')
+
+    expect(result.status).toBe(0)
+    expect(fs.readFileSync(output, 'utf8')).toBe(`commit=${commits.main}\n`)
+  })
+
+  // Anyone with write access can create a releases/* branch at any commit.
+  it.each(['maintenance', 'feature', 'lookalike'])(
+    'rejects chain settings from a %s branch',
+    (name) => {
+      const { result, output } = resolveChains(name)
+
+      expect(result.status).toBe(1)
+      expect(result.stdout).toContain(
+        `::error::chains_ref ${name} (${commits[name]}) is not on main.`,
+      )
+      expect(fs.existsSync(output)).toBe(false)
+    },
+  )
 })
 
 describe('deploy.yml input validation', () => {

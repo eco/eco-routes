@@ -15,14 +15,17 @@ const RUN = 'https://github.com/eco/eco-routes/actions/runs/1/attempts/1'
 interface World {
   draft: boolean
   ref: string
-  runOf: (file: string) => string
+  /** The runs whose attestations a file carries */
+  runsOf: (file: string) => string[]
   head: string
 }
+
+const OTHER_RUN = 'https://github.com/eco/eco-routes/actions/runs/2/attempts/1'
 
 const published: World = {
   draft: false,
   ref: 'refs/heads/main',
-  runOf: () => RUN,
+  runsOf: () => [RUN],
   head: DEPLOY_TAG,
 }
 
@@ -36,19 +39,19 @@ function runner(dir: string, world: World = published): Run {
     if (command === 'gh') {
       const file = path.basename(args[2])
 
-      return JSON.stringify([
-        {
+      return JSON.stringify(
+        world.runsOf(file).map((runInvocationURI) => ({
           verificationResult: {
             signature: {
               certificate: {
                 sourceRepositoryRef: world.ref,
                 sourceRepositoryDigest: COMMIT,
-                runInvocationURI: world.runOf(file),
+                runInvocationURI,
               },
             },
           },
-        },
-      ])
+        })),
+      )
     }
 
     const answers: Record<string, string> = {
@@ -98,18 +101,41 @@ describe('checkRelease', () => {
     )
   })
 
-  it('refuses an attestation from another branch, or assets from two runs', () => {
+  it('refuses an attestation from another branch, or assets no single run attested', () => {
     expect(() =>
       check(built.dir, { ...published, ref: 'refs/heads/releases/1.1.x' }),
     ).toThrow(
-      'no attestation from refs/heads/main or refs/heads/releases/1.0.x',
+      'no attestation from a run of refs/heads/main or refs/heads/releases/1.0.x',
     )
     expect(() =>
       check(built.dir, {
         ...published,
-        runOf: (file) => (file === 'wiring.json' ? `${RUN}x` : RUN),
+        runsOf: (file) => (file === 'wiring.json' ? [OTHER_RUN] : [RUN]),
       }),
-    ).toThrow('come from 2 release runs, not one')
+    ).toThrow('no single release run attested every asset of v1.0.0')
+  })
+
+  it('refuses attestations that name no run of this repository', () => {
+    const foreign = RUN.replace('eco/eco-routes', 'eco/other')
+
+    expect(() =>
+      check(built.dir, { ...published, runsOf: () => [''] }),
+    ).toThrow('no attestation from a run of')
+    expect(() =>
+      check(built.dir, { ...published, runsOf: () => [foreign] }),
+    ).toThrow('no attestation from a run of')
+  })
+
+  it('accepts assets attested again by a re-run of the publish job', () => {
+    expect(() =>
+      check(built.dir, {
+        ...published,
+        runsOf: (file) =>
+          file === 'wiring.json'
+            ? [OTHER_RUN, RUN]
+            : [RUN.replace('/attempts/1', '/attempts/2')],
+      }),
+    ).not.toThrow()
   })
 
   it('refuses a tampered asset before asking GitHub anything', () => {

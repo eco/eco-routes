@@ -27,9 +27,11 @@ export interface TronTransaction {
   raw_data: {
     contract: {
       type: string
+      Permission_id?: number
       parameter: { value: Record<string, unknown> }
     }[]
     expiration: number
+    data?: string
     fee_limit?: number
   } & Record<string, unknown>
   raw_data_hex: string

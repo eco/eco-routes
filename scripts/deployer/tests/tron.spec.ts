@@ -49,6 +49,7 @@ const EXECUTOR = getAddress('0x2000000000000000000000000000000000000002')
 const INTENT_HASH = keccak256(stringToHex('sample intent'))
 
 const PORTAL = 'contracts/PortalTron.sol:PortalTron'
+const EVM_PORTAL = 'contracts/Portal.sol:Portal'
 const LOCAL = 'contracts/prover/LocalProverTron.sol:LocalProverTron'
 const AGGREGATOR = 'contracts/prover/AggregatorProver.sol:AggregatorProver'
 
@@ -58,6 +59,9 @@ const vaultBody = (creator: string): string =>
   `${'aa'.repeat(8)}${creator}${'bb'.repeat(4)}`
 const executorBody = (creator: string): string =>
   `${'cc'.repeat(8)}${creator}${'dd'.repeat(4)}`
+/** The EVM Portal's Vault: other bytes than VaultTron's */
+const evmVaultBody = (creator: string): string =>
+  `${'a1'.repeat(8)}${creator}${'b1'.repeat(4)}`
 
 const PORTAL_ABI = parseAbi([
   'constructor(address nativeErc20)',
@@ -72,7 +76,8 @@ const PORTAL_ABI = parseAbi([
  * Stand-ins with the shape that matters: PortalTron's creation code carries
  * the vault's and executor's runtimes with their creator word zeroed; its
  * runtime holds the vault (twice), the executor and the native token as
- * immutables. LocalProverTron's one immutable is its portal.
+ * immutables. The EVM Portal's creation code carries the same executor and
+ * another vault. LocalProverTron's one immutable is its portal.
  */
 const ARTIFACTS: Record<string, Artifact> = {
   [PORTAL]: {
@@ -91,6 +96,13 @@ const ARTIFACTS: Record<string, Artifact> = {
         3: [{ start: 69, length: 32 }],
       },
     },
+  },
+  [EVM_PORTAL]: {
+    abi: PORTAL_ABI,
+    bytecode: {
+      object: `0x6080${evmVaultBody(ZERO_WORD)}${executorBody(ZERO_WORD)}01`,
+    },
+    deployedBytecode: { object: '0x' },
   },
   [LOCAL]: {
     abi: parseAbi([
@@ -197,6 +209,15 @@ function tronNode(loaded: LoadedRelease) {
     /** Per broadcast: 'transport' fails the request; otherwise the node's answer */
     broadcastAnswers: [] as ('transport' | Record<string, unknown>)[],
     includes: true,
+    /** Changes what the node builds for triggersmartcontract, before its ID is computed */
+    editTransaction: (() => undefined) as (raw: {
+      contract: {
+        parameter: { value: Record<string, unknown> }
+        Permission_id?: number
+      }[]
+      expiration: number
+      data?: string
+    }) => void,
     infos: {} as Record<string, unknown>,
     events: [] as string[],
   }
@@ -363,6 +384,11 @@ function tronNode(loaded: LoadedRelease) {
           timestamp: Date.now(),
         },
       }
+
+      chain.editTransaction(
+        transaction.raw_data as Parameters<typeof chain.editTransaction>[0],
+      )
+
       const pb = utils.transaction.txJsonToPb(transaction)
 
       transaction.raw_data_hex = utils.transaction
@@ -513,6 +539,17 @@ describe('planTron', () => {
       },
       'PortalTron',
       `contracts/Executor.sol:Executor at ${EXECUTOR} is not code this Portal created`,
+    ],
+    [
+      'its Executor and VaultTron swapped',
+      (node: TestNode, loaded: LoadedRelease) => {
+        const portal = word(addressOf(loaded, 'PortalTron'))
+
+        node.chain.code[VAULT.toLowerCase()] = `0x${executorBody(portal)}`
+        node.chain.code[EXECUTOR.toLowerCase()] = `0x${vaultBody(portal)}`
+      },
+      'PortalTron',
+      `contracts/vault/VaultTron.sol:VaultTron at ${VAULT} is the code of the other contract this Portal creates; contracts/Executor.sol:Executor at ${EXECUTOR} is the code of the other contract this Portal creates`,
     ],
     [
       'a vault the Portal does not clone',
@@ -743,6 +780,65 @@ describe('applyTron', () => {
       expect.objectContaining({ instance: 'PortalTron', status: 'failed' }),
     ])
   })
+
+  it.each([
+    [
+      'a TRC10 amount',
+      (raw: {
+        contract: { parameter: { value: Record<string, unknown> } }[]
+      }) => {
+        raw.contract[0].parameter.value.call_token_value = 1_000_000
+      },
+      'it carries a TRC10 transfer field',
+    ],
+    [
+      'a TRC10 token',
+      (raw: {
+        contract: { parameter: { value: Record<string, unknown> } }[]
+      }) => {
+        raw.contract[0].parameter.value.token_id = 1_000_001
+      },
+      'it carries a TRC10 transfer field',
+    ],
+    [
+      'an expiration 11 minutes out',
+      (raw: { expiration: number }) => {
+        raw.expiration = Date.now() + 11 * 60 * 1000
+      },
+      'it does not expire within 10 minutes from now',
+    ],
+    [
+      'an unexpected memo',
+      (raw: { data?: string }) => {
+        raw.data = '6d656d6f'
+      },
+      'it carries a memo',
+    ],
+    [
+      'a non-default permission',
+      (raw: { contract: { Permission_id?: number }[] }) => {
+        raw.contract[0].Permission_id = 2
+      },
+      'it uses a non-default permission',
+    ],
+  ])(
+    'refuses to sign a node-built transaction with %s',
+    async (_, edit, problem) => {
+      const loaded = release()
+      const node = tronNode(loaded)
+
+      node.chain.editTransaction = edit
+
+      const { result } = await applyWith(loaded, node)
+
+      expect(result.outcome).toBe('stopped')
+      expect(result.reason).toBe(
+        `the node built a transaction that cannot be signed: ${problem}`,
+      )
+      expect(result.sends).toEqual([])
+      expect(node.chain.broadcasts).toEqual([])
+    },
+  )
 
   it('refuses init code that no longer hashes to the approved initCodeHash, before building a transaction', async () => {
     const loaded = release()

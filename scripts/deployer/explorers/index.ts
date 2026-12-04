@@ -133,7 +133,11 @@ function decide(
     case 'failed':
       return Promise.resolve({ status: 'failed', detail: step.detail })
     case 'unverified':
-      return advance(context, { ...run, phase: { name: 'submit' } })
+      // Only a check leads to a submission; a submission or job that answers
+      // "not verified" spends the budget like any other retry
+      return run.phase.name === 'check'
+        ? advance(context, { ...run, phase: { name: 'submit' } })
+        : retry(context, run, { ...step, kind: 'transient', resubmit: true })
     case 'submitted':
       return advance(context, {
         ...run,

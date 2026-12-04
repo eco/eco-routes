@@ -126,12 +126,13 @@ export function stopChains(): void {
   processes.splice(0).forEach((child) => child.kill())
 }
 
-/** An anvil chain with CreateX deployed, ready for requests */
+/** An anvil chain with CreateX deployed, ready for requests; `args` go to anvil */
 export function startChain(
   chainId: string,
   withCreatex = true,
+  args: string[] = [],
 ): Promise<LocalChain> {
-  return startAnvil(['--chain-id', chainId]).then(({ child, url }) => {
+  return startAnvil(['--chain-id', chainId, ...args]).then(({ child, url }) => {
     const client = createPublicClient({ transport: http(url) })
 
     processes.push(child)

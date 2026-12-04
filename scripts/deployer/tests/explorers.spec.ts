@@ -14,10 +14,16 @@ const KEY = 'TESTKEYQ9W8E7R6T5Y4U3I2O1P0ASDFG'
 const ADDRESS: Address = '0x5Bb6dC1a0b5A1E4FfC1C3C7B5c2a0B0D7d0e0E0F'
 const CONSTRUCTOR_ARGS: Hex =
   '0x0000000000000000000000001111111111111111111111111111111111111111'
+// The release's compiler settings: foundry.toml
 const STANDARD_JSON_INPUT = {
   language: 'Solidity',
   sources: { 'contracts/Executor.sol': { content: 'contract Executor {}' } },
-  settings: { optimizer: { enabled: true, runs: 200 }, evmVersion: 'cancun' },
+  settings: {
+    optimizer: { enabled: true, runs: 1000000 },
+    viaIR: true,
+    evmVersion: 'paris',
+    metadata: { bytecodeHash: 'none', appendCBOR: false },
+  },
 }
 
 interface Reply {
@@ -243,28 +249,69 @@ describe('verifyContract on Etherscan', () => {
     })
   })
 
-  it('accepts getsourcecode with the contract name and the pinned compiler', () => {
+  it('accepts getsourcecode with the released name, compiler and settings', () => {
     const run = explorer([etherscanFixtures.sourceVerified])
 
     return verifyContract(request(ETHERSCAN), run.deps).then((outcome) =>
-      expect(outcome.status).toBe('verified'),
+      expect(outcome).toEqual({
+        status: 'verified',
+        detail: 'etherscan: verified as Executor (v0.8.27+commit.40a35a09)',
+      }),
     )
   })
 
-  it('fails when the address is verified with another compiler', () => {
-    const run = explorer([etherscanFixtures.sourceVerified])
-    const other = {
-      ...request(ETHERSCAN),
-      compilerVersion: '0.8.26+commit.8a97fa7a',
-    }
+  const [published] = etherscanFixtures.sourceVerified.body.result
+  const viaIROff = published.SourceCode.replace('"viaIR":true', '"viaIR":false')
 
-    return verifyContract(other, run.deps).then((outcome) =>
-      expect(outcome).toEqual({
-        status: 'failed',
-        detail:
-          'etherscan: verified as Executor (v0.8.27+commit.40a35a09), expected Executor (v0.8.26+commit.8a97fa7a)',
-      }),
+  it.each([
+    ['compiler', { CompilerVersion: 'v0.8.26+commit.8a97fa7a' }],
+    ['optimizer', { OptimizationUsed: '0' }],
+    ['runs', { Runs: '200' }],
+    ['evmVersion', { EVMVersion: 'cancun' }],
+    ['viaIR', { SourceCode: viaIROff }],
+  ])(
+    'fails when the address is verified with another %s',
+    (setting, change) => {
+      const reply = {
+        status: 200,
+        body: {
+          ...etherscanFixtures.sourceVerified.body,
+          result: [{ ...published, ...change }],
+        },
+      }
+      const run = explorer([reply])
+
+      return verifyContract(request(ETHERSCAN), run.deps).then((outcome) => {
+        expect(outcome.status).toBe('failed')
+        expect(outcome.detail).toMatch(
+          new RegExp(`^etherscan: verified with other settings: ${setting} `),
+        )
+        expect(run.calls).toHaveLength(1)
+      })
+    },
+  )
+
+  it('spends the budget on submissions that keep answering "not verified"', () => {
+    const run = explorer(
+      [
+        etherscanFixtures.sourceNotVerified,
+        etherscanFixtures.submitNotVerified,
+        etherscanFixtures.sourceNotVerified,
+        etherscanFixtures.submitNotVerified,
+        etherscanFixtures.sourceNotVerified,
+        etherscanFixtures.submitNotVerified,
+      ],
+      3,
     )
+
+    return verifyContract(request(ETHERSCAN), run.deps).then((outcome) => {
+      expect(outcome).toEqual({
+        status: 'pending',
+        detail: 'etherscan: Contract source code not verified',
+      })
+      expect(run.unused()).toBe(0)
+      expect(run.waits).toEqual([2_000, 4_000])
+    })
   })
 
   it('stops at a bytecode mismatch without retrying', () => {

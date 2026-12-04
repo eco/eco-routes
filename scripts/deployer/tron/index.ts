@@ -53,6 +53,7 @@ import type {
 import {
   endpointOf,
   maskedRuntimeHash,
+  EVM_PORTAL,
   portalCreations,
   PORTAL_TRON,
   readbackProblems,
@@ -299,6 +300,19 @@ function proxyCreationCode(release: LoadedRelease): Hex {
   return wiring.vaultProxyCreationCode
 }
 
+/** The EVM Portal's creation code, which tells PortalTron's Executor from its VaultTron */
+function evmPortalCreationCode(release: LoadedRelease): Hex {
+  const artifact = release.artifacts[EVM_PORTAL]
+
+  if (!artifact) {
+    throw new Error(
+      `the release has no ${EVM_PORTAL} artifact to tell PortalTron's Executor from its VaultTron`,
+    )
+  }
+
+  return artifact.bytecode.object
+}
+
 /** Code at the address: `Live` when every ./code.ts check holds, else `Foreign` */
 function classifyCode(
   context: TronContext,
@@ -326,7 +340,10 @@ function classifyCode(
           node,
           caller: context.deployer,
           portal: address,
-          creationCode: target.artifact.bytecode.object,
+          creationCodes: {
+            portalTron: target.artifact.bytecode.object,
+            evmPortal: evmPortalCreationCode(context.release),
+          },
           proxyCreationCode: proxyCreationCode(context.release),
           immutables: runtime.immutables,
         })
@@ -598,10 +615,27 @@ export function liveTron(
   }).then((fresh) => ({ ...fresh, hash: chain.hash }))
 }
 
+/**
+ * How far ahead of now a transaction to sign may expire. java-tron builds
+ * transactions that expire 60 s after its head block (mainnet, measured);
+ * the margin covers clock skew and a slow node, and keeps a signed
+ * transaction from staying sendable for longer than one deployment step.
+ */
+const MAX_EXPIRATION_MS = 10 * 60 * 1000
+
+/**
+ * TRC10 transfer fields of a TriggerSmartContract. A factory call needs
+ * none, and an honest node omits them when not asked (mainnet, measured), so
+ * any present, even zero, is refused: nothing then hangs on how a node
+ * writes "no token".
+ */
+const TRC10_FIELDS = ['call_token_value', 'token_id']
+
 /** Why the node's unsigned transaction is not exactly the factory call to sign */
 function transactionProblem(
   transaction: TronTransaction,
   expected: { owner: Address; factory: Address; data: Hex; feeLimit: number },
+  now: number,
 ): string | undefined {
   const contracts = transaction.raw_data.contract
   const value = contracts[0]?.parameter.value ?? {}
@@ -613,6 +647,16 @@ function transactionProblem(
     [
       contracts.length === 1 && contracts[0].type === 'TriggerSmartContract',
       'it is not one TriggerSmartContract',
+    ],
+    [
+      transaction.raw_data.data === undefined ||
+        transaction.raw_data.data === '',
+      'it carries a memo',
+    ],
+    [
+      contracts[0]?.Permission_id === undefined ||
+        contracts[0].Permission_id === 0,
+      'it uses a non-default permission',
     ],
     [
       value.owner_address === tronHex(expected.owner),
@@ -627,6 +671,15 @@ function transactionProblem(
       'its call data is not the deployment',
     ],
     [!value.call_value, 'it sends TRX'],
+    [
+      TRC10_FIELDS.every((field) => !(field in value)),
+      'it carries a TRC10 transfer field',
+    ],
+    [
+      transaction.raw_data.expiration > now &&
+        transaction.raw_data.expiration <= now + MAX_EXPIRATION_MS,
+      `it does not expire within ${MAX_EXPIRATION_MS / 60_000} minutes from now`,
+    ],
     [
       transaction.raw_data.fee_limit === expected.feeLimit,
       "its fee limit is not the chain file's",
@@ -787,12 +840,11 @@ export function applyTron(
     return node
       .trigger(deployer, factory, data, feeLimit)
       .then((transaction) => {
-        const problem = transactionProblem(transaction, {
-          owner: deployer,
-          factory,
-          data,
-          feeLimit,
-        })
+        const problem = transactionProblem(
+          transaction,
+          { owner: deployer, factory, data, feeLimit },
+          Date.now(),
+        )
 
         if (problem) return { outcome: 'stopped' as const, reason: problem }
 

@@ -35,17 +35,19 @@ Never approve a job you dispatched or whose plan you produced, and never bypass 
 
 Record each of these before planning:
 
-| Item                     | How                                                                                                                                                 |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Version                  | Without `v`. `gh release view "v${VERSION}" --repo eco/eco-routes --json isDraft,tagName,assets` must show `isDraft: false`.                        |
-| Released commit          | `jq -r .source.commit release-manifest.json`; equals `git rev-parse "v${VERSION}^{commit}"`.                                                        |
-| Deploy tag               | `git rev-parse "deploy/v${VERSION}"`; its parent is the released commit. The deployer runs from this commit.                                        |
-| Publishing ref           | The release run's branch. `check` accepts only `refs/heads/main` or `refs/heads/releases/<major>.<minor>.x`, whatever branch dispatches the deploy. |
-| Chain settings commit    | `git rev-parse "$CHAINS_REF"` at dispatch time. The plan job resolves `chains_ref` to this commit and the approved job reads the same commit.       |
-| Deployer                 | `jq -r .deployer release-manifest.json`. `apply` refuses any key whose address differs.                                                             |
-| Previous release, if any | `jq -r .previousVersion release-manifest.json`; its manifest, `SHA256SUMS` and `service-addresses.json` are checked too.                            |
+| Item                     | How                                                                                                                                                                                                                                                                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Version                  | Without `v`. `gh release view "v${VERSION}" --repo eco/eco-routes --json isDraft,tagName,assets` must show `isDraft: false`.                                                                                                                                                                                                       |
+| Released commit          | `jq -r .source.commit release-manifest.json`; equals `git rev-parse "v${VERSION}^{commit}"`.                                                                                                                                                                                                                                       |
+| Deploy tag               | `git rev-parse "deploy/v${VERSION}"`; its parent is the released commit, on `main` or a `releases/<major>.<minor>.x` branch, and `git diff --name-only HEAD^ HEAD` lists only `.sol` files under `contracts/` and `release/addresses.json`. The deployer runs from this commit; every job checks both before any of its code runs. |
+| Publishing ref           | The release run's branch. `check` accepts only `refs/heads/main` or `refs/heads/releases/<major>.<minor>.x`, whatever branch dispatches the deploy.                                                                                                                                                                                |
+| Chain settings commit    | `git rev-parse "$CHAINS_REF"` at dispatch time. It must be on `main`, or the plan job fails; a `releases/*` branch does not count, because anyone with write access can create one. The plan job resolves `chains_ref` to this commit and the approved job reads the same commit.                                                  |
+| Deployer                 | `jq -r .deployer release-manifest.json`. `apply` refuses any key whose address differs.                                                                                                                                                                                                                                            |
+| Previous release, if any | `jq -r .previousVersion release-manifest.json`; its manifest, `SHA256SUMS` and `service-addresses.json` are checked too.                                                                                                                                                                                                           |
 
 Download into a fresh directory: `gh release download "v${VERSION}" --repo eco/eco-routes --dir "$EVIDENCE_DIR/release-assets"`. Never substitute a local build.
+
+Only a release whose deploy tag contains `scripts/deployer` can be deployed, because the deployer runs from that tag. The first deployable release must be cut after the pull request that adds the deployer (eco/eco-routes#495) merges. A release cut from the release pipeline alone (#493) has no deployer: its plan job fails at `yarn -s deployer check`, before any key is used. Do not work around this by running the deployer from another ref; cut a new release.
 
 ## 2. Review environment and keys without exposing them
 

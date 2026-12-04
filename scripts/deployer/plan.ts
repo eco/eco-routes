@@ -169,6 +169,58 @@ function preflightProblems(
   ])
 }
 
+/** Known answers of the precompiles a contract needs at run time */
+const PRECOMPILE_CHECKS = {
+  sha256: {
+    address: '0x0000000000000000000000000000000000000002',
+    input: '0x',
+    output:
+      '0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  },
+  // 3^2 mod 5, each length one byte
+  modexp: {
+    address: '0x0000000000000000000000000000000000000005',
+    input: `0x${'1'.padStart(64, '0').repeat(3)}030205`,
+    output: '0x04',
+  },
+} as const satisfies Record<
+  string,
+  { address: Address; input: Hex; output: Hex }
+>
+
+/** Which precompiles each released contract needs (plan Appendix B: IntentChainer derives Solana addresses) */
+const PRECOMPILES_OF: Record<string, (keyof typeof PRECOMPILE_CHECKS)[]> = {
+  'contracts/chain/IntentChainer.sol:IntentChainer': ['sha256', 'modexp'],
+}
+
+/** Every precompile the chain's selected contracts need must give its known answer */
+export function precompileProblems(
+  client: Pick<PublicClient, 'call'>,
+  block: bigint,
+  contracts: string[],
+): Promise<string[]> {
+  const needed = Array.from(
+    new Set(contracts.flatMap((contract) => PRECOMPILES_OF[contract] ?? [])),
+  )
+
+  return Promise.all(
+    needed.map((name) => {
+      const { address, input, output } = PRECOMPILE_CHECKS[name]
+
+      return client
+        .call({ to: address, data: input, blockNumber: block })
+        .then(({ data }) =>
+          data?.toLowerCase() === output
+            ? []
+            : [`the ${name} precompile gives ${data ?? 'nothing'}`],
+        )
+        .catch((error) => [
+          `the ${name} precompile fails: ${describeError(error)}`,
+        ])
+    }),
+  ).then((problems) => problems.flat())
+}
+
 /** CreateX on the chain must put the instance where the release says */
 function addressProblem(
   chain: EvmChain,
@@ -288,23 +340,26 @@ function classify(
   )
 }
 
-/** Why an instance cannot deploy because of a dependency, if it cannot */
+/**
+ * Why an instance cannot deploy because of a dependency, if it cannot. A
+ * selected dependency may be Live or about to deploy; an unselected one is
+ * never deployed by this plan, so only the released contract, Live, counts.
+ */
 function blockedBy(
   target: Target,
   statuses: Map<string, Status>,
-  hasCode: (name: string) => boolean,
+  selected: Set<string>,
 ): string | undefined {
-  const missing = target.dependencies.find((dependency) => {
-    const status = statuses.get(dependency)
-
-    return status === undefined
-      ? !hasCode(dependency)
-      : status !== 'Live' && status !== 'New'
-  })
-
-  return (
-    missing && `depends on ${missing}, which is not live or deployable here`
+  const missing = target.dependencies.find(
+    (dependency) =>
+      !isDependencyReady(target.instance, dependency, statuses, selected),
   )
+
+  if (!missing) return undefined
+
+  return selected.has(missing)
+    ? `depends on ${missing}, which is not live or deployable here`
+    : `depends on ${missing}, which is ${statuses.get(missing)} here and not selected`
 }
 
 function instancePlan(
@@ -348,36 +403,57 @@ function instancePlan(
   }
 }
 
-/** Replays and classifies every instance of one chain on one fork, in dependency order */
+function isDependencyReady(
+  dependent: string,
+  dependency: string,
+  statuses: Map<string, Status>,
+  selected: Set<string>,
+): boolean {
+  const status = statuses.get(dependency)
+
+  return (
+    status === 'Live' ||
+    (status === 'New' && selected.has(dependent) && selected.has(dependency))
+  )
+}
+
+/**
+ * Replays and classifies the selected instances and their transitive dependencies in
+ * dependency order. Unselected dependencies use the same live-code check
+ * but are never scheduled for deployment.
+ */
 function classifyAll(
   chain: EvmChain,
   release: LoadedRelease,
   targets: Target[],
+  dependencies: Target[],
   url: string,
 ): Promise<InstancePlan[]> {
   const statuses = new Map<string, Status>()
+  const selected = new Set(targets.map(({ instance }) => instance))
+  const byName = new Map(
+    [...targets, ...dependencies].map((target) => [target.instance, target]),
+  )
+  const all = instanceOrder(release.config).flatMap((name) => {
+    const target = byName.get(name)
+
+    return target ? [target] : []
+  })
 
   return Promise.all(
-    targets.map((target) =>
+    all.map(({ record }) =>
       read('code', () =>
         chain.client.getCode({
-          address: target.record.address,
+          address: record.address,
           blockNumber: chain.block,
         }),
       ),
     ),
-  ).then((codes) => {
-    const occupied = new Map(
-      targets.map((target, index) => [
-        target.instance,
-        !isEmptyCode(codes[index]),
-      ]),
-    )
-
-    return Fork.start(url, chain.block).then((fork) =>
-      targets
+  ).then((codes) =>
+    Fork.start(url, chain.block).then((fork) =>
+      all
         .reduce<Promise<InstancePlan[]>>(
-          (planned, target) =>
+          (planned, target, index) =>
             planned.then((done) =>
               fork
                 .replay(
@@ -390,24 +466,22 @@ function classifyAll(
                     chain,
                     target,
                     replayed,
-                    occupied.get(target.instance) ?? false,
-                    blockedBy(
-                      target,
-                      statuses,
-                      (name) => occupied.get(name) ?? false,
-                    ),
+                    !isEmptyCode(codes[index]),
+                    blockedBy(target, statuses, selected),
                   ).then((classified) => {
                     statuses.set(target.instance, classified.status)
 
-                    return [...done, instancePlan(target, replayed, classified)]
+                    return selected.has(target.instance)
+                      ? [...done, instancePlan(target, replayed, classified)]
+                      : done
                   }),
                 ),
             ),
           Promise.resolve([]),
         )
         .finally(() => fork.stop()),
-    )
-  })
+    ),
+  )
 }
 
 /** Unchanged since the previous release but missing here: a repair, never part of a release's deployment */
@@ -481,6 +555,30 @@ function problemsOf(instances: InstancePlan[]): string[] {
     )
 }
 
+/** Every transitive dependency not already in the selection */
+function unselectedDependencies(
+  release: LoadedRelease,
+  settings: ChainSettings,
+  targets: Target[],
+  chainId: string,
+): Target[] {
+  const found = new Map(targets.map((target) => [target.instance, target]))
+  const visit = (target: Target): void => {
+    for (const name of target.dependencies) {
+      if (found.has(name)) continue
+
+      const dependency = targetOf(release, settings, name, chainId)
+
+      found.set(name, dependency)
+      visit(dependency)
+    }
+  }
+
+  targets.forEach(visit)
+
+  return Array.from(found.values()).slice(targets.length)
+}
+
 function planEvmChain(
   chainId: string,
   instances: string[],
@@ -510,13 +608,21 @@ function planEvmChain(
       .then((preflight) =>
         preflight.length > 0
           ? preflight
-          : Promise.all(
-              targets.map((target) => addressProblem(chain, target)),
-            ).then((problems) =>
-              problems.flatMap((problem, index) =>
+          : Promise.all([
+              precompileProblems(
+                client,
+                block,
+                targets.map(({ contract }) => contract),
+              ),
+              Promise.all(
+                targets.map((target) => addressProblem(chain, target)),
+              ),
+            ]).then(([precompiles, problems]) => [
+              ...precompiles,
+              ...problems.flatMap((problem, index) =>
                 problem ? [`${targets[index].instance}: ${problem}`] : [],
               ),
-            ),
+            ]),
       )
       .then((preflight) => {
         if (preflight.length > 0) {
@@ -530,7 +636,13 @@ function planEvmChain(
         }
 
         return Promise.all([
-          classifyAll(chain, release, targets, url),
+          classifyAll(
+            chain,
+            release,
+            targets,
+            unselectedDependencies(release, settings, targets, chainId),
+            url,
+          ),
           read('nonce', () =>
             client.getTransactionCount({
               address: deployer,
@@ -554,7 +666,9 @@ function planEvmChain(
           )
           const required = requiredWei(planned, settings)
           const cap = parseGwei(String(settings.gas?.maxFeePerGasGwei ?? 0))
+          // Fees matter only to a deployment; verification sends nothing
           const fee =
+            planned.some(({ actions }) => actions.includes('Deploy')) &&
             header.baseFeePerGas !== null &&
             header.baseFeePerGas !== undefined &&
             header.baseFeePerGas > cap

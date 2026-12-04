@@ -52,6 +52,7 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Validate inputs
         run: |
@@ -76,24 +77,63 @@ jobs:
             [ -z "$duplicate" ] || fail "${duplicate} is listed twice."
           done
 
+      # Full history: `check` needs the tag's parent, and the checks below need main and
+      # the releases/* branches.
       - name: Checkout deploy tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/deploy/v${{ inputs.version }}
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
 
-      # Data only: nothing from this checkout is executed.
+      # Before any code from the tag runs: it must stamp a reviewed commit and change
+      # nothing but contracts/ and addresses.json.
+      - name: Check the deploy tag
+        run: |
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          parent=$(git rev-parse HEAD^)
+          reviewed=false
+          for ref in $(git for-each-ref --format='%(refname)' refs/remotes/origin/main refs/remotes/origin/releases/); do
+            if [[ "$ref" = refs/remotes/origin/main || "$ref" =~ ^refs/remotes/origin/releases/[0-9]+\.[0-9]+\.x$ ]] \
+              && git merge-base --is-ancestor "$parent" "$ref"; then
+              reviewed=true
+            fi
+          done
+
+          [ "$reviewed" = true ] \
+            || fail "deploy/v${VERSION} does not stamp a commit of main or a releases/<major>.<minor>.x branch."
+          diff=$(git diff --name-only --no-renames HEAD^ HEAD)
+          changed=$(grep -vE '^(contracts/.+\.sol|release/addresses\.json)$' <<< "$diff" || true)
+          [ -z "$changed" ] \
+            || fail "deploy/v${VERSION} changes more than contracts/**.sol and release/addresses.json: ${changed//$'\n'/, }"
+
+      # Data only: nothing from this checkout is executed. Full history for the review check.
       - name: Checkout chain settings
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.chains_ref }}
           path: chains
+          fetch-depth: 0
           persist-credentials: false
 
+      # Only reviewed settings: the commit must be on main. Anyone with write access can
+      # create a releases/* branch, so those do not count.
       - name: Resolve chain settings commit
         id: chains
-        run: echo "commit=$(git -C chains rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          CHAINS_REF: ${{ inputs.chains_ref }}
+        run: |
+          commit=$(git -C chains rev-parse HEAD)
+          if ! git -C chains merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "::error::chains_ref ${CHAINS_REF} (${commit}) is not on main."
+            exit 1
+          fi
+
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

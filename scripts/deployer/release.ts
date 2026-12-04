@@ -93,10 +93,19 @@ function certificatesOf(output: string): Certificate[] {
   )
 }
 
+/** A run's URI without its attempt: a re-run attempt of the reviewed run is the same run */
+const runOf = (uri: string): string => uri.replace(/\/attempts\/\d+$/, '')
+
+/** A run of this repository, the only evidence of which run attested a file */
+const RUN_URI = new RegExp(
+  `^https://github\\.com/${REPOSITORY}/actions/runs/\\d+(/attempts/\\d+)?$`,
+)
+
 /**
  * Every file in `dir` must have an attestation from the release workflow for
- * `commit`. All must come from one run on an allowed branch, so assets of
- * another run (or another branch's run) cannot be mixed in.
+ * `commit`, on an allowed branch. Some one run must have attested every file,
+ * so assets of another run (or another branch's run) cannot be mixed in. A
+ * file may carry more attestations, e.g. from a re-run of the publish job.
  */
 function checkAttestations(
   dir: string,
@@ -106,9 +115,7 @@ function checkAttestations(
   run: Run,
 ): void {
   const allowed = publishingRefs(version)
-  const runs = new Set<string>()
-
-  for (const file of files) {
+  const runsPerFile = files.map((file) => {
     const certificates = certificatesOf(
       run('gh', [
         'attestation',
@@ -124,27 +131,30 @@ function checkAttestations(
         'json',
       ]),
     )
-    const fromAllowedRef = certificates.filter(
-      ({ sourceRepositoryRef, sourceRepositoryDigest }) =>
-        allowed.includes(sourceRepositoryRef ?? '') &&
-        sourceRepositoryDigest === commit,
-    )
+    const runs = certificates
+      .filter(
+        ({ sourceRepositoryRef, sourceRepositoryDigest, runInvocationURI }) =>
+          allowed.includes(sourceRepositoryRef ?? '') &&
+          sourceRepositoryDigest === commit &&
+          RUN_URI.test(runInvocationURI ?? ''),
+      )
+      .map(({ runInvocationURI = '' }) => runOf(runInvocationURI))
 
-    if (fromAllowedRef.length === 0) {
+    if (runs.length === 0) {
       throw new Error(
-        `${file}: no attestation from ${allowed.join(' or ')} at ${commit}`,
+        `${file}: no attestation from a run of ${allowed.join(' or ')} at ${commit}`,
       )
     }
 
-    fromAllowedRef.forEach(({ runInvocationURI }) =>
-      runs.add(runInvocationURI ?? ''),
-    )
-  }
+    return new Set(runs)
+  })
+  const [first = new Set<string>(), ...rest] = runsPerFile
+  const common = Array.from(first).filter((candidate) =>
+    rest.every((runs) => runs.has(candidate)),
+  )
 
-  if (runs.size !== 1) {
-    throw new Error(
-      `the assets of v${version} come from ${runs.size} release runs, not one`,
-    )
+  if (common.length === 0) {
+    throw new Error(`no single release run attested every asset of v${version}`)
   }
 }
 

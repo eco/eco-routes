@@ -414,10 +414,15 @@ release lists:
    with the release's deployer key and verifies the contracts on each chain's explorers.
 
 Chain settings (RPC network, gas, explorers, deployment inputs such as a bridge endpoint)
-live in [`deployments/chains.json`](./deployments/chains.json). Which contracts go to which
+live in [`deployments/chains.json`](./deployments/chains.json), read at a `chains_ref`
+commit on `main`. Which contracts go to which
 chain, and their addresses, come only from the release. `.github/workflows/verify.yml`
 repeats only the explorer verification, without a key. The procedure, recovery included,
 is in [`skills/routes-evm-deploy`](skills/routes-evm-deploy/SKILL.md).
+
+The deployer runs from the release's `deploy/v<version>` tag, so only a release cut after
+the deployer landed (eco/eco-routes#495) can be deployed. A tag without `scripts/deployer`
+fails in the plan job, before any key is used.
 
 ### Local development
 

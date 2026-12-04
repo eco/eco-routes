@@ -201,20 +201,20 @@ function verify(values: Values): Promise<void> {
         path.join(out, 'verify.json'),
         `${redact(JSON.stringify(records, null, 2))}\n`,
       )
-      records.forEach(({ chainId, outcomes, notLive }) =>
+      records.forEach(({ chainId, outcomes, notLive, problems }) => {
+        problems.forEach((problem) => print(`${chainId}: ${problem}`))
+
         print(
           `${chainId}: ${Object.entries(outcomes)
             .map(([key, { status }]) => `${key}=${status}`)
             .join(
               ' ',
             )}${notLive.length > 0 ? ` not live: ${notLive.join(', ')}` : ''}`,
-        ),
-      )
+        )
+      })
 
       if (!isVerified(records, settings)) {
-        throw new Error(
-          'an instance is not live or a required explorer did not verify it',
-        )
+        throw new Error('a chain could not be verified; see verify.json')
       }
     })
   })

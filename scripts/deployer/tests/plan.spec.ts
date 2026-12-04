@@ -1,8 +1,9 @@
 import type { Hex } from 'viem'
 import { chainsFileProblems } from '../chains'
-import { combinedHash, selectionOf } from '../plan'
+import { combinedHash, precompileProblems, selectionOf } from '../plan'
 import { describeError, redact } from '../redact'
-import type { ChainsFile } from '../types'
+import type { ChainsFile, Plan } from '../types'
+import { isVerified, verifyPlan } from '../verify'
 import {
   chainsFile,
   checkout,
@@ -104,6 +105,40 @@ describe('the chain file and the selection', () => {
       '11': ['Portal'],
     })
   })
+
+  it('never reports a chain verified whose plan failed, even with nothing to check', () => {
+    const settings = valid().production
+    const failed: Plan = {
+      schema: 1,
+      version: '1.0.0',
+      environment: 'production',
+      manifestSha256: '',
+      deployCommit: '',
+      chainsFile: { sha256: '', ref: '' },
+      deployer: built.manifest.deployer,
+      selection: { chains: ['11'], contracts: ['Portal'] },
+      chains: {
+        '11': {
+          chainId: '11',
+          name: 'Fixture chain',
+          genesisHash: settings['11'].genesisHash,
+          block: '0',
+          factory: built.manifest.factories.createx,
+          instances: [],
+          problems: ['planning failed: the RPC is down'],
+          required: '0',
+          balance: '0',
+          hash: `0x${'00'.repeat(32)}`,
+        },
+      },
+      combinedHash: `0x${'00'.repeat(32)}`,
+      approvable: false,
+    }
+
+    return verifyPlan(failed, built, settings).then((records) =>
+      expect(isVerified(records, settings)).toBe(false),
+    )
+  })
 })
 
 describe('combinedHash', () => {
@@ -150,5 +185,45 @@ describe('redact', () => {
     expect(describeError(error)).toBe(
       'HTTP request failed. URL: <redacted-url>',
     )
+  })
+})
+
+describe('precompileProblems', () => {
+  const answering =
+    (answers: Record<string, Hex>) =>
+    ({ to }: { to?: string | null }) =>
+      Promise.resolve({ data: answers[to ?? ''] })
+  const correct = {
+    '0x0000000000000000000000000000000000000002':
+      '0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    '0x0000000000000000000000000000000000000005': '0x04',
+  } as const
+  const intentChainer = ['contracts/chain/IntentChainer.sol:IntentChainer']
+
+  it("requires SHA-256 and MODEXP's known answers where IntentChainer is deployed", () => {
+    return Promise.all([
+      precompileProblems(
+        { call: answering(correct) } as never,
+        1n,
+        intentChainer,
+      ),
+      precompileProblems(
+        {
+          call: answering({
+            ...correct,
+            '0x0000000000000000000000000000000000000005': '0x',
+          }),
+        } as never,
+        1n,
+        intentChainer,
+      ),
+      precompileProblems({ call: answering({}) } as never, 1n, [
+        'contracts/Portal.sol:Portal',
+      ]),
+    ]).then(([fine, noModexp, noneNeeded]) => {
+      expect(fine).toEqual([])
+      expect(noModexp).toEqual(['the modexp precompile gives 0x'])
+      expect(noneNeeded).toEqual([])
+    })
   })
 })

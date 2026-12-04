@@ -1,7 +1,8 @@
 /**
  * Etherscan API V2 (https://docs.etherscan.io/contract-verification/verify-with-api):
  * one key for every chain, selected by `chainid`. Verified means
- * `getsourcecode` returns the contract's name and the pinned compiler.
+ * `getsourcecode` returns the contract's name, the pinned compiler and the
+ * released standard input's optimizer, runs, EVM version and viaIR.
  * Errors come back as HTTP 200 with `status: "0"` and the reason in `result`.
  */
 import {
@@ -83,25 +84,93 @@ function readSource(session: Session, http: HttpResult): Step {
   const [source] = Array.isArray(reply.result) ? reply.result : []
   const fields = fieldsOf(source)
   const name = textOf(fields.ContractName)
-  const compiler = textOf(fields.CompilerVersion)
-  const expectedName = contractNameOf(session.request.contract)
-  const expectedCompiler = withV(session.request.compilerVersion)
 
   if (!name || textOf(fields.ABI) === NOT_VERIFIED) {
     return { kind: 'unverified', detail: 'etherscan: not verified' }
   }
 
-  if (name === expectedName && compiler === expectedCompiler) {
+  const published = publishedSettings(fields)
+  const expected = releasedSettings(session)
+  const differences = SETTINGS.filter(
+    (setting) =>
+      published[setting] !== undefined &&
+      published[setting] !== expected[setting],
+  ).map(
+    (setting) =>
+      `${setting} ${published[setting]}, expected ${expected[setting]}`,
+  )
+
+  if (differences.length === 0) {
     return {
       kind: 'verified',
-      detail: `etherscan: verified as ${name} (${compiler})`,
+      detail: `etherscan: verified as ${name} (${published.compiler})`,
     }
   }
 
   // Etherscan takes no second verification of a verified address
   return {
     kind: 'failed',
-    detail: `etherscan: verified as ${name} (${compiler}), expected ${expectedName} (${expectedCompiler})`,
+    detail: `etherscan: verified with other settings: ${differences.join('; ')}`,
+  }
+}
+
+const SETTINGS = [
+  'name',
+  'compiler',
+  'optimizer',
+  'runs',
+  'evmVersion',
+  'viaIR',
+] as const
+
+/** Each setting as text; `undefined` where Etherscan does not expose it */
+type Settings = Record<(typeof SETTINGS)[number], string | undefined>
+
+/** What the release compiled with, in getsourcecode's vocabulary; solc defaults where unset */
+function releasedSettings(session: Session): Settings {
+  const { contract, compilerVersion, standardJsonInput } = session.request
+  const settings = fieldsOf(fieldsOf(standardJsonInput).settings)
+  const optimizer = fieldsOf(settings.optimizer)
+  const enabled = optimizer.enabled === true
+
+  return {
+    name: contractNameOf(contract),
+    compiler: withV(compilerVersion),
+    optimizer: enabled ? '1' : '0',
+    runs: enabled ? String(optimizer.runs ?? 200) : undefined,
+    evmVersion: (textOf(settings.evmVersion) || 'default').toLowerCase(),
+    viaIR: String(settings.viaIR === true),
+  }
+}
+
+/**
+ * What getsourcecode reports. For a standard-input verification `SourceCode`
+ * is that input wrapped in an extra pair of braces; viaIR is only there.
+ */
+function publishedSettings(fields: Record<string, unknown>): Settings {
+  const optimizer = textOf(fields.OptimizationUsed)
+  const input = parseStandardInput(textOf(fields.SourceCode))
+  const viaIR = input && fieldsOf(fieldsOf(input).settings).viaIR
+
+  return {
+    name: textOf(fields.ContractName),
+    compiler: textOf(fields.CompilerVersion),
+    optimizer,
+    runs: optimizer === '1' ? textOf(fields.Runs) : undefined,
+    evmVersion: textOf(fields.EVMVersion).toLowerCase(),
+    viaIR: input ? String(viaIR === true) : undefined,
+  }
+}
+
+function parseStandardInput(sourceCode: string): unknown {
+  if (!sourceCode.startsWith('{{') || !sourceCode.endsWith('}}')) {
+    return undefined
+  }
+
+  try {
+    return JSON.parse(sourceCode.slice(1, -1))
+  } catch {
+    return undefined
   }
 }
 
