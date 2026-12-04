@@ -47,6 +47,7 @@ function build(
   version: string,
   previous?: AddressesFile,
   svmProgramIds?: Buffer,
+  svmEvidence?: { svmEvidenceDir?: string; svmSha256?: string },
 ): { summary: string; addresses: AddressesFile } {
   // One hex character keeps the search for an address short
   const summary = buildRelease({
@@ -56,6 +57,7 @@ function build(
     deployer: DEPLOYER,
     previous,
     svmProgramIds,
+    ...svmEvidence,
     prefix: 'e',
   })
   return {
@@ -611,8 +613,23 @@ describe('buildRelease', () => {
     ).toThrow('hyper_prover.address')
 
     const root = prepare('3.4.0')
-    const before = build(root, '1.0.0', undefined, original).addresses
+    const before = build(root, '1.0.0', undefined, original, {
+      svmEvidenceDir: root,
+    }).addresses
     const fromDist = dist(root)
+    expect(fromDist['svm-program-ids.json']).toBeUndefined()
+    expect(fromDist.SHA256SUMS).not.toContain('svm-program-ids.json')
+    expect(
+      JSON.parse(fromDist['release-manifest.json']).assets,
+    ).not.toHaveProperty(['svm-program-ids.json'])
+    const archive = fs.readFileSync(path.join(root, 'svm-program-ids.json'))
+    expect(archive).toEqual(original)
+    const releaseDir = path.join(root, 'dist')
+    expect(() => verifyDist(releaseDir, 'e', archive)).not.toThrow()
+    const changedArchive = Buffer.concat([archive, Buffer.from('\n')])
+    expect(() => verifyDist(releaseDir, 'e', changedArchive)).toThrow(
+      'Solana program IDs do not match the pinned SHA-256',
+    )
     const { production } = JSON.parse(fromDist['resolved-instances.json'])
     expect(production.HyperProver.args.provers[1]).toBe(sender)
     expect(production.HyperProverTron.args.provers[1]).toBe(sender)
@@ -629,12 +646,11 @@ describe('buildRelease', () => {
       programIdsSha256: createHash('sha256').update(original).digest('hex'),
     })
     const rebuilt = prepare('3.4.0')
-    build(
-      rebuilt,
-      '1.0.0',
-      undefined,
-      Buffer.from(fromDist['svm-program-ids.json']),
-    )
+    const svmSha256 = createHash('sha256').update(original).digest('hex')
+    expect(() =>
+      build(rebuilt, '1.0.0', undefined, changedArchive, { svmSha256 }),
+    ).toThrow('Solana program IDs do not match the pinned SHA-256')
+    build(rebuilt, '1.0.0', undefined, archive, { svmSha256 })
     expect(dist(rebuilt)).toEqual(fromDist)
 
     const samePeers = build(

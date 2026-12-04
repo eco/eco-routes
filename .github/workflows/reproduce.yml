@@ -74,12 +74,10 @@ jobs:
             git show "deploy/v${before}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
             previous=(--previous "$RUNNER_TEMP/previous-addresses.json")
           fi
-          svm=()
-          if [ -f "$RUNNER_TEMP/released/svm-program-ids.json" ]; then
-            svm=(--svm-program-ids "$RUNNER_TEMP/released/svm-program-ids.json")
-          fi
+          svm_sha256=$(jq -er '.svm.programIdsSha256 | select(test("^[0-9a-f]{64}$"))' "$manifest")
           yarn release:build --version "${TAG#v}" --commit "$(git rev-parse HEAD)" \
-            --deployer "$(jq -r .deployer "$manifest")" "${previous[@]}" "${svm[@]}" --summary "$GITHUB_STEP_SUMMARY"
+            --deployer "$(jq -r .deployer "$manifest")" "${previous[@]}" \
+            --svm-sha256 "$svm_sha256" --summary "$GITHUB_STEP_SUMMARY"
           diff -r dist "$RUNNER_TEMP/released"
           git add contracts release/addresses.json
           test "$(git write-tree)" = "$(git rev-parse "deploy/${TAG}^{tree}")"

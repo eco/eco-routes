@@ -116,7 +116,7 @@ describe('release workflow', () => {
     }
   })
 
-  it('rejects a changed release candidate or an unlisted asset', () => {
+  it('rejects a changed release candidate, unlisted asset or mismatched SVM evidence', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-digest-'))
     const candidate = path.join(root, 'candidate')
     const dist = path.join(candidate, 'dist')
@@ -124,7 +124,13 @@ describe('release workflow', () => {
       createHash('sha256').update(text).digest('hex')
     const write = (file: string, text: string) =>
       fs.writeFileSync(path.join(candidate, file), text)
-    const checksums = `${sha256('asset bytes')}  asset.json\n`
+    const evidence = '{"hyper_prover":{"address":"test key"}}'
+    const manifest = JSON.stringify({
+      svm: { programIdsSha256: sha256(evidence) },
+    })
+    const checksums =
+      `${sha256('asset bytes')}  asset.json\n` +
+      `${sha256(manifest)}  release-manifest.json\n`
     const digest = sha256(
       `${sha256(checksums)}  dist/SHA256SUMS\n${sha256('patch')}  stamped.patch\n`,
     )
@@ -136,9 +142,17 @@ describe('release workflow', () => {
     try {
       fs.mkdirSync(dist, { recursive: true })
       write('dist/asset.json', 'asset bytes')
+      write('dist/release-manifest.json', manifest)
+      write('svm-program-ids.json', evidence)
       write('dist/SHA256SUMS', checksums)
       write('stamped.patch', 'patch')
       expect(verify().status).toBe(0)
+
+      write('svm-program-ids.json', `${evidence}\n`)
+      const svmMismatch = verify()
+      expect(svmMismatch.status).toBe(1)
+      expect(svmMismatch.stdout).toContain('../svm-program-ids.json: FAILED')
+      write('svm-program-ids.json', evidence)
 
       write('stamped.patch', 'different patch')
       const mismatch = verify()
@@ -736,9 +750,7 @@ printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
         const rpc = path.join(root, 'rpc')
         if (draft === 'false') expect(fs.existsSync(rpc)).toBe(false)
         else
-          expect(fs.readFileSync(rpc, 'utf8')).toContain(
-            `${root}/candidate/dist\n`,
-          )
+          expect(fs.readFileSync(rpc, 'utf8')).toContain(`${root}/candidate\n`)
       } finally {
         fs.rmSync(root, { recursive: true, force: true })
       }

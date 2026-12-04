@@ -5,7 +5,8 @@
  * Usage:
  *   yarn release:build --version <x.y.z> --commit <sha> --deployer <address> \
  *     [--previous <addresses.json of the previous release>] [--summary <file>]
- *     [--svm-program-ids <archived svm-program-ids.json for reproduction>]
+ *     [--svm-program-ids <original SVM program-ids.json>] [--svm-sha256 <hash>]
+ *     [--svm-evidence-dir <workflow candidate directory>]
  *
  * It changes the working tree: the contracts get their versions and
  * release/addresses.json is written. That tree is what `deploy/v<version>`
@@ -143,6 +144,8 @@ export interface BuildOptions {
   deployer: Address
   previous?: AddressesFile
   svmProgramIds?: Buffer
+  svmSha256?: string
+  svmEvidenceDir?: string
   /** Defaults to dist/ under rootDir */
   outDir?: string
   prefix?: string
@@ -150,6 +153,14 @@ export interface BuildOptions {
 
 const sha256 = (content: string | Buffer): string =>
   createHash('sha256').update(content).digest('hex')
+
+function checkSvmDigest(bytes: Buffer, expected: string): Buffer {
+  if (sha256(bytes) !== expected) {
+    throw new Error('Solana program IDs do not match the pinned SHA-256')
+  }
+
+  return bytes
+}
 
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n'
 
@@ -958,15 +969,21 @@ export function summarize(
 }
 
 /**
- * Checks a directory of release assets against itself: every asset the
- * configuration calls for is there, every file is listed with its hash,
- * nothing else is there, the assets agree with each other, and every address
- * follows from them.
+ * Checks the release asset set, rederives every address, and verifies the
+ * resolved Solana peers using the original SVM bytes, not a release asset.
  */
-export function verifyDist(outDir: string, prefix?: string): void {
+export function verifyDist(
+  outDir: string,
+  prefix?: string,
+  svmProgramIds?: Buffer,
+): void {
   const read = (file: string): string =>
     fs.readFileSync(path.join(outDir, file), 'utf8')
   const files = fs.readdirSync(outDir).sort()
+  if (files.includes(SVM_PROGRAM_IDS)) {
+    throw new Error(`${SVM_PROGRAM_IDS} is not an EVM release asset`)
+  }
+
   const sums = Object.fromEntries(
     read(CHECKSUMS)
       .trim()
@@ -993,8 +1010,20 @@ export function verifyDist(outDir: string, prefix?: string): void {
   listed(manifest.assets, [CHECKSUMS, MANIFEST])
 
   const addresses: AddressesFile = JSON.parse(read('addresses.json'))
-  const { config, svm } = resolveSvm(JSON.parse(read('instances.json')), () =>
-    fs.readFileSync(path.join(outDir, SVM_PROGRAM_IDS)),
+  const { config, svm } = resolveSvm(
+    JSON.parse(read('instances.json')),
+    (version) => {
+      if (manifest.svm?.version !== version) {
+        throw new Error(
+          `${MANIFEST} does not pin the configured Solana version`,
+        )
+      }
+
+      return checkSvmDigest(
+        svmProgramIds ?? downloadProgramIds(version),
+        manifest.svm.programIdsSha256,
+      )
+    },
   )
   if (svm && read(RESOLVED_INSTANCES) !== json(config)) {
     throw new Error(
@@ -1136,7 +1165,13 @@ export function buildRelease(options: BuildOptions): string {
   const topologyFile = fs.readFileSync(inRoot('release', TOPOLOGY))
   const { config, svm } = resolveSvm(
     JSON.parse(instancesFile.toString()),
-    (svmVersion) => options.svmProgramIds ?? downloadProgramIds(svmVersion),
+    (svmVersion) => {
+      const bytes = options.svmProgramIds ?? downloadProgramIds(svmVersion)
+
+      return options.svmSha256 === undefined
+        ? bytes
+        : checkSvmDigest(bytes, options.svmSha256)
+    },
   )
   const salts: SaltsConfig = JSON.parse(saltsFile.toString())
 
@@ -1264,7 +1299,6 @@ export function buildRelease(options: BuildOptions): string {
       ),
     ),
     ...(svm && {
-      [SVM_PROGRAM_IDS]: svm.programIds,
       [RESOLVED_INSTANCES]: json(config),
     }),
   }
@@ -1371,7 +1405,13 @@ export function buildRelease(options: BuildOptions): string {
   for (const [file, content] of Object.entries(assets)) {
     fs.writeFileSync(path.join(outDir, file), content)
   }
-  verifyDist(outDir, options.prefix)
+  if (svm && options.svmEvidenceDir) {
+    fs.writeFileSync(
+      path.join(options.svmEvidenceDir, SVM_PROGRAM_IDS),
+      svm.programIds,
+    )
+  }
+  verifyDist(outDir, options.prefix, svm?.programIds)
 
   return [
     summarize(addresses, previous),
@@ -1403,11 +1443,13 @@ export function main(argv: string[]): void {
       previous: { type: 'string' },
       summary: { type: 'string' },
       'svm-program-ids': { type: 'string' },
+      'svm-sha256': { type: 'string' },
+      'svm-evidence-dir': { type: 'string' },
     },
   })
   if (!values.version || !values.commit || !values.deployer) {
     throw new Error(
-      'Usage: yarn release:build --version <x.y.z> --commit <sha> --deployer <address> [--previous <addresses.json>] [--summary <file>] [--svm-program-ids <archived svm-program-ids.json>]',
+      'Usage: yarn release:build --version <x.y.z> --commit <sha> --deployer <address> [--previous <addresses.json>] [--summary <file>] [--svm-program-ids <original SVM program-ids.json>] [--svm-sha256 <hash>] [--svm-evidence-dir <directory>]',
     )
   }
   const summary = buildRelease({
@@ -1421,6 +1463,8 @@ export function main(argv: string[]): void {
     svmProgramIds: values['svm-program-ids']
       ? fs.readFileSync(values['svm-program-ids'])
       : undefined,
+    svmSha256: values['svm-sha256'],
+    svmEvidenceDir: values['svm-evidence-dir'],
   })
   if (values.summary) fs.appendFileSync(values.summary, summary)
   console.log(summary)

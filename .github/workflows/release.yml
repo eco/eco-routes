@@ -165,7 +165,8 @@ jobs:
             previous=(--previous "$RUNNER_TEMP/previous-addresses.json")
           fi
           yarn release:build --version "$VERSION" --commit "$(git rev-parse HEAD)" \
-            --deployer "$DEPLOYER" "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY"
+            --deployer "$DEPLOYER" "${previous[@]}" --summary "$GITHUB_STEP_SUMMARY" \
+            --svm-evidence-dir "$RUNNER_TEMP/candidate"
           git add -- contracts release/addresses.json
           git diff --cached --binary HEAD -- contracts release/addresses.json > "$RUNNER_TEMP/candidate/stamped.patch"
           mv dist "$RUNNER_TEMP/candidate/"
@@ -175,11 +176,11 @@ jobs:
         env:
           ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
         run: |
-          if [ ! -f "$RUNNER_TEMP/candidate/dist/svm-program-ids.json" ]; then
+          if [ ! -f "$RUNNER_TEMP/candidate/svm-program-ids.json" ]; then
             echo "::error::Set svmVersion in release/instances.json before releasing."
             exit 1
           fi
-          node scripts/release/svm-ready.cjs "$RUNNER_TEMP/candidate/dist" | tee -a "$GITHUB_STEP_SUMMARY"
+          node scripts/release/svm-ready.cjs "$RUNNER_TEMP/candidate" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Summarize the release candidate
         if: steps.plan.outputs.version != ''
@@ -242,6 +243,9 @@ jobs:
           sha256sum --strict --check SHA256SUMS
           shopt -s dotglob
           diff -u <(awk '{print $2}' SHA256SUMS | sort) <(printf '%s\n' * | grep -vxF SHA256SUMS | sort)
+          test ! -e svm-program-ids.json
+          jq -er '.svm.programIdsSha256 | select(test("^[0-9a-f]{64}$"))' release-manifest.json \
+            | awk '{print $0 "  ../svm-program-ids.json"}' | sha256sum --strict --check -
 
       - name: Recheck the publish ref
         run: |
@@ -294,7 +298,7 @@ jobs:
           case "$draft" in
             false) echo "read_only=true" >> "$GITHUB_OUTPUT" ;;
             ''|true)
-              env -u GH_TOKEN node scripts/release/svm-ready.cjs "$RUNNER_TEMP/candidate/dist" \
+              env -u GH_TOKEN node scripts/release/svm-ready.cjs "$RUNNER_TEMP/candidate" \
                 | tee -a "$GITHUB_STEP_SUMMARY"
               echo "read_only=false" >> "$GITHUB_OUTPUT"
               ;;

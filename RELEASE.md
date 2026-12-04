@@ -42,7 +42,8 @@ affected provers. A new version that reuses incompatible IDs still fails.
 
 Both checks read finalized mainnet Hyperlane, LayerZero and CCTP peer accounts
 through Alchemy, using the existing `ALCHEMY_API_KEY` secret. The approved job
-uses the reviewed manifest and archived program IDs, not a new SVM download.
+checks the exact SVM bytes against the reviewed manifest. Those bytes stay in
+the workflow candidate as build evidence, outside the EVM release assets.
 Uninitialized accounts pass. Initialized peers must match the candidate
 exactly, regardless of order. An RPC failure blocks the run; HTTP 429 gets at
 most two retries. An already-published retry verifies its tags and assets
@@ -244,7 +245,6 @@ to its chain's Portal; a salt raise moves it where the release lists it.
 | `<Contract>.abi.json`                           | ABI alone. Also published for the interfaces listed in `release/instances.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `<Contract>.standard-json-input.json`           | The compiler input an explorer needs to verify the contract. The build compiles it with solc alone and requires the released bytes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `instances.json`, `salts.json`, `topology.json` | The three release inputs as published                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `svm-program-ids.json`                          | Exact bytes of `program-ids.json` downloaded from the pinned SVM release                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `resolved-instances.json`                       | Released constructor config with all `@svm` references replaced by 32-byte peer values                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `SHA256SUMS`                                    | The hash of every other asset                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
@@ -256,18 +256,19 @@ Run **Actions → Reproduce release** with the release tag. It builds the
 release again from the released commit and requires every published asset, and
 the source at `deploy/v<version>`, to be byte for byte what the build
 produces.
-It reuses the archived `svm-program-ids.json`, without downloading the SVM
-asset again or checking today's peer accounts.
+The rebuild fetches `program-ids.json` from the exact SVM release pinned in
+source and checks its raw SHA-256 against the EVM manifest before resolving
+peers. It does not read current Solana peer accounts.
 
 Locally, from the released commit:
 
 ```bash
 # The first pipeline release has no previous one: leave out this line and --previous.
-# Use svm-program-ids.json downloaded from this EVM release, not today's SVM release asset.
+# Pass the exact SHA from the EVM release manifest, not from a new download.
 git show deploy/v<previous>:release/addresses.json > /tmp/previous.json
 yarn release:build --version <version> --commit "$(git rev-parse HEAD)" \
   --deployer <deployer in the release's release-manifest.json> --previous /tmp/previous.json \
-  --svm-program-ids /tmp/released/svm-program-ids.json
+  --svm-sha256 "$(jq -er .svm.programIdsSha256 /tmp/released/release-manifest.json)"
 ```
 
 The build stamps the working tree. `git checkout -- contracts && rm -r release/addresses.json dist` undoes it.

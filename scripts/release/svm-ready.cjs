@@ -168,11 +168,11 @@ function accountRows(name, layout, program, owner, data) {
 async function main(directory) {
   if (!directory)
     throw new Error(
-      "Usage: node scripts/release/svm-ready.cjs <release assets directory>",
+      "Usage: node scripts/release/svm-ready.cjs <workflow candidate directory>",
     )
   const readAccounts = alchemyReadAccounts(process.env.ALCHEMY_API_KEY)
   const { svm } = JSON.parse(
-    readFileSync(join(directory, "release-manifest.json"), "utf8"),
+    readFileSync(join(directory, "dist", "release-manifest.json"), "utf8"),
   )
   const archive = readFileSync(join(directory, "svm-program-ids.json"))
   const statuses = await checkSvmReadiness(svm, archive, readAccounts)
