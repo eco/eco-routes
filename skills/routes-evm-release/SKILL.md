@@ -270,8 +270,7 @@ Errors that stop a run before it publishes anything:
 - Lower a salt, or add a per-chain entry for a contract that must have one address everywhere.
 - Commit the stamped contracts or `release/addresses.json` to `main`.
 - Assemble or publish a mixed release without Sammy's written authorization.
-- Deploy. Deployment is not part of a release and has no workflow in the repository yet.
-- Treat `scripts/Deploy.s.sol` as a way to reach a release's addresses. What it deploys does not land at them.
+- Deploy. Follow the [deploy skill](../routes-evm-deploy/SKILL.md) separately, with explicit deployment authorization.
 
 ## Handoff
 

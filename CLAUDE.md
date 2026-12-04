@@ -32,7 +32,7 @@ Instead: stop, tell the human in plain language that this is a security fix and 
 
 ### Development
 
-- `forge script scripts/Deploy.s.sol --broadcast --rpc-url $RPC_URL` - Deploy contracts to a local or test network. Not the production path: `Deploy.s.sol` and the other Foundry deploy scripts do not deploy at a release's addresses.
+- Run `forge test` for isolated contract tests. See [Local development](./README.md#local-development) for manual Anvil setup and the cross-chain deployer test command.
 
 ### Releases
 
@@ -141,37 +141,14 @@ The system supports multiple bridge protocols through specialized prover contrac
   Polymer attributes the event to equals the 8-byte chain-ID header the
   destination Portal wrote, and that Portal hashes every intent it fulfills with
   the same `CHAIN_ID`, so its destination cannot disagree with the intent hash.
-  The deploy validator admits only the run's own `PolymerProver`
-  (`ctx.polymerProver`, built from this source; every release since v2.9.0 has
-  the check). `CCIPProver` qualifies as a `MessageBridgeProver` but is never
-  deployed by `Deploy.s.sol` (the live ones come from `DeployCCIPProver.s.sol` at
-  vanity addresses), so it is admitted by address: `CCIP_PROVER` names it and the
-  validator requires `getProofType() == "CCIP"`, `PORTAL()` equal to this run's
-  Portal, `ROUTER()` equal to `CCIP_ROUTER` (with code), and every
-  `CCIP_DOMAIN_CONFIG` lane to round-trip through `chainIdByDomain`. Its map is
-  strict, but the config is still mandatory for a CCIP member: the map was not
-  built by this run, so the lanes are the only check of it, and 64-bit chain
-  selectors cannot be enumerated. Two things are not compared (no expected value
-  exists for a prover this script did not deploy), so audit both out of band: its
-  whitelist (`getWhitelist()`), and any lane it registered that
-  `CCIP_DOMAIN_CONFIG` omits (its constructor's `DomainRegistered` events). A
-  wrong chainId on an unlisted lane records a wrong destination, which can shadow
-  another member's valid proof. A lane configured with chainId 0 is refused: it
-  would match any unregistered selector. `LocalProver` does not qualify and is rejected at deploy time.
-  Including `CCTPProver` lowers the security floor to Circle's Fast confirmation for Ethereum and Solana origins (spec D2).
-  `HyperProver`/`MetaProver` members additionally **require a non-empty
-  `HYPER_DOMAIN_CONFIG`/`META_DOMAIN_CONFIG`**: their resolvers fall back to
-  `chainId != 0 ? chainId : originDomain`, so an omitted lane records a
-  wrong-but-plausible `destination` rather than failing closed, which is a
-  shadowing entry reachable from a config omission alone. `LayerZeroProver` and `CCTPProver` are
-  exempt (strict map, reverts `UnregisteredDomain`). Note this requirement
-  applies only when the prover is an aggregator **member** — those two configs
-  remain exceptions-only for an ordinary deploy. Members are also required to
-  have **code on this chain at construction**: the constructor reverts
-  `MemberHasNoCode` rather than silently skipping them at runtime, so deploying
-  on a chain where a member is not live yet fails rather than quietly shrinking
-  the trust set. Even
-  with a fully validated member set, a shadowing entry (e.g. a genuinely
+  `CCIPProver` also qualifies as a `MessageBridgeProver`; `LocalProver` does not.
+  Release validation requires member references from the release inventory and
+  compares their domains with the topology. Deployment verifies released code
+  and constructor state before accepting an existing member. The aggregator
+  constructor itself rejects members without code (`MemberHasNoCode`).
+  Including `CCTPProver` lowers the security floor to Circle's Fast confirmation
+  for Ethereum and Solana origins (spec D2).
+  Even with a fully validated member set, a shadowing entry (e.g. a genuinely
   wrong-destination proof from a live bridge) makes the **first** `withdraw`
   succeed while paying nothing: it forwards the challenge to every member and
   returns, and only a second `withdraw` call actually pays. Do not read a
@@ -244,65 +221,11 @@ Provers share a common base: `BaseProver` (implements `IProver`, `ERC165`) is th
 - Support for 15+ networks including TRON with special handling
 - Environment-based deployment with semantic versioning
 
-### Key Environment Variables
+### Deployment configuration
 
-- `DEPLOYER_PRIVATE_KEY` - Deployment account
-- `SALT` - CREATE2 salt for deterministic addresses
-- `MAILBOX_CONTRACT` - Hyperlane mailbox address
-- `ROUTER_CONTRACT` - Metalayer router address
-- `LAYERZERO_ENDPOINT` - LayerZero endpoint address
-- LayerZeroProver pathway security (required when `LAYERZERO_ENDPOINT` is set). The prover is **born locked**: its constructor pins the libraries, executor and ULN of every `LAYERZERO_DOMAIN_CONFIG` domain, then makes the prover its own endpoint delegate, so nothing can change a pathway afterwards (there is no delegate to configure or revoke). Unset values reach the constructor as zero, which it rejects by name rather than inheriting LayerZero's mutable defaults:
-  - `LAYERZERO_SEND_LIBRARY`, `LAYERZERO_RECEIVE_LIBRARY` - SendUln302 / ReceiveUln302
-  - `LAYERZERO_EXECUTOR`
-  - `LAYERZERO_MAX_MESSAGE_SIZES` - `eid:maxMessageSize` pairs (any order) naming exactly the `LAYERZERO_DOMAIN_CONFIG` domains; the executor cap for messages sent TO that domain. Per destination because receivers differ: an EVM prover takes 10000 bytes (156 proofs), the Solana layerzero_prover only 392 (8-byte header + 6 pairs): the LayerZero executor's delivery transaction costs ~95 bytes per pair, and 7 pairs measured 1227 bytes against its 1220-byte Solana limit (devnet E2E, 2026-10-08), a failure the send library cannot see. The send library enforces it at quote time, so an oversized batch reverts `LZ_MessageLib_InvalidMessageSize` in `fetchFee`/`prove` rather than reaching a receiver that cannot process it
-  - `LAYERZERO_REQUIRED_DVNS` - comma-separated, strictly ascending; all required, no optional DVNs
-  - `LAYERZERO_SEND_CONFIRMATIONS` - this chain's block confirmations
-  - `LAYERZERO_RECEIVE_CONFIRMATIONS` - `eid:confirmations` pairs (any order) naming exactly the `LAYERZERO_DOMAIN_CONFIG` domains
-- `POLYMER_CROSS_L2_PROVER_V2` - Polymer CrossL2ProverV2 address
-- `POLYMER_MAX_LOG_DATA_SIZE` - max `encodedProofs` size in bytes accepted by `PolymerProver.prove` (optional; defaults to `2048`). Fixed at deploy time (constructor-only, no setter); the constructor rejects `0` and anything above `MAX_LOG_DATA_SIZE_GUARD` (32 KiB). The 32 KiB guard is a sanity bound, not the operational ceiling: `encodedProofs` is `8 + 64*n` bytes for an n-intent `Inbox.prove` batch, so 2048 allows 31 intents per batch (a 32-intent batch reverts `MaxDataSizeExceeded`); Polymer's `unindexed_data` cap (~3000 bytes, ~45 pairs) bounds any event; and a Solana consumer drains at most `MAX_INTENTS_PER_PROVE` (24 pairs, 1544 bytes) in one legacy transaction with no resume mode, so an oversized Solana-bound event costs a wasted Polymer proof and an `Inbox.prove` retry with a smaller batch.
-- `POLYMER_SOLANA_CHAIN_ID` - Polymer's own chain identifier for Solana, stored as `SOLANA_POLYMER_CHAIN_ID` and used to gate which emitting chain's logs are treated as Solana (documented as `2`; confirm with Polymer per environment). **Required when deploying PolymerProver**, no default. Distinct from `SOLANA_CHAIN_ID`. Immutable, and the PolymerProver CREATE3 salt does not mix it in, so a wrong value is permanent at that address.
-- `SOLANA_CHAIN_ID` - Eco's chain ID for Solana, checked against each Solana proof's `destination` and recorded in `ProofData.destination` (`1399811149` mainnet, `1399811150` devnet). **Required when deploying PolymerProver**, no default. Immutable; a wrong value can only be corrected by redeploying `PolymerProver` at a new salt.
-- `POLYMER_SOLANA_PROVER` - raw 32-byte program ID of the eco-routes-svm `polymer-prover` program, hex-encoded (`0x` + 64 hex chars, not base58). The script appends it to PolymerProver's immutable whitelist (`Deploy.polymerProverWhitelist`), which is what `validateSolana` gates `programID` on. **Required when deploying PolymerProver**, no default. Immutable and not mixed into the CREATE3 salt, so a rerun that adds or changes it at an occupied address fails the rerun guard instead of silently keeping the old whitelist; recovery is a redeploy at a new salt.
-- `CCIP_ROUTER` - Chainlink CCIP router address. **Required when `CCIP_PROVER` is set**: the validator requires the member's `ROUTER()` to equal it (Ethereum `0x80226fc0Ee2b096224EeAc085Bb9a8cba1146f7D`, Base `0x881e3A65B4d4a04dD529061dd0071cf975F58bCD`, Ronin `0x46527571D5D1B68eE7Eb60B18A32e6C60DcEAf99`, as in `DeployCCIPProver.s.sol`).
-- `CCIP_PROVER` - address of an existing `CCIPProver` to admit as an `AggregatorProver` member without the escape hatch (`Deploy.s.sol` never deploys CCIP; the live prover is `0xEC0B53A81C996da376F125E541E40082815CDcDc` on chains 1, 8453 and 2020). Also list it in `AGGREGATOR_PROVER_MEMBERS`. When set, `CCIP_ROUTER` and a non-empty `CCIP_DOMAIN_CONFIG` (CCIP chain selector `:` chainId, e.g. `5009297550715157269:1,6916147374840168594:2020` on Base) are required and checked before broadcast; `PORTAL_CONTRACT` (or a Portal deployed in the run) must be the Portal the prover is bound to.
-- `CCTP_MESSAGE_TRANSMITTER` - Circle MessageTransmitterV2 (`0x81D40F21F12A8F0E3252Bccb954D722d4c464B64` mainnet, `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275` testnet). Unset skips CCTPProver.
-- `CCTP_CROSS_VM_PROVERS` - comma-separated extra whitelist entries (20-byte or 32-byte hex; malformed fails by name). Put the Solana `cctp-prover` program ID here as 32-byte hex. Self is added left-padded automatically; the list plus self may total at most 20 entries.
-- `CCTP_DOMAIN_CONFIG` - strict `domain:chainId` list (e.g. `0:1,3:42161,5:1399811149`); must enumerate every accepted origin; domain 0 (Ethereum) is valid.
-- `CCTP_MAX_PAIRS_CONFIG` - `domain:maxPairs` per destination domain (e.g. `5:<measured>`); the Solana lane (5) must be set from the SVM plan's G3 measurement. The domain-5 entry is required on every CCTP deploy: `Deploy.s.sol` refuses to run (before broadcast) when this has no domain-5 entry.
-- Per-bridge cross-VM prover lists (comma-separated `bytes32` addresses): `HYPER_CROSS_VM_PROVERS`, `META_CROSS_VM_PROVERS`, `LAYERZERO_CROSS_VM_PROVERS`, `POLYMER_CROSS_VM_PROVERS`, `CCIP_CROSS_VM_PROVERS`. `POLYMER_CROSS_VM_PROVERS` carries EVM/Tron provers only (each element a 20-byte `0x` address or 32-byte `0x` bytes32; a malformed element fails the deploy by name) — the Solana program ID belongs in `POLYMER_SOLANA_PROVER`.
-- Per-bridge origin domain config (comma-separated `domain:chainId` pairs, e.g. `100:10,200:8453`; unset/empty parses to an empty array): `HYPER_DOMAIN_CONFIG`, `META_DOMAIN_CONFIG`, `LAYERZERO_DOMAIN_CONFIG`, `CCIP_DOMAIN_CONFIG`. `HyperProver`/`MetaProver` resolvers fall back to `domain == chainId`, so `HYPER_DOMAIN_CONFIG`/`META_DOMAIN_CONFIG` are exceptions-only and may be left empty. `LayerZeroProver`/`CCIPProver`/`CCTPProver` use a strict domain->chainId map with no fallback, so `LAYERZERO_DOMAIN_CONFIG`/`CCIP_DOMAIN_CONFIG`/`CCTP_DOMAIN_CONFIG` must enumerate every origin chain accepted.
-- `AGGREGATOR_PROVER_MEMBERS` - Ordered, comma-separated member prover addresses
-  for `AggregatorProver` (max 8). Each element may be either a 20-byte address
-  (`0x` + 40 hex chars, the form operators will normally write) or a full
-  32-byte `bytes32` (`0x` + 64 hex chars); the 20-byte form is left-padded
-  automatically. **Order is priority** — the first member with a non-zero
-  claimant wins. Unset or empty (the empty string) skips aggregator
-  deployment; any other malformed value (wrong element length, a trailing
-  comma, etc.) now **fails the deploy loudly** rather than silently
-  skipping deployment the way an unparseable value once did.
-  **The member set is mixed into the aggregator's CREATE3 salt**
-  (`getAggregatorProverSalt` = root salt + name + `keccak256(abi.encode(members))`),
-  so changing the list — or just its order — re-derives a new aggregator
-  address on its own, without touching `SALT` or any other prover's address.
-  The consequence is deliberate: the aggregator no longer lands at the same
-  address on every chain when member sets differ per chain, which is honest,
-  since the member set is a constructor arg that may legitimately differ.
-- `AGGREGATOR_PROVER_ALLOW_UNVERIFIED_MEMBERS` - **Unsafe escape hatch.** When `true`,
-  allows `AggregatorProver` members that were not deployed in the current run
-  (i.e. not `ctx.hyperProver`/`metaProver`/`layerZeroProver`/`cctpProver`/`polymerProver`,
-  nor the `CCIP_PROVER` prover). Read once in
-  `run()` into `ctx.allowUnverifiedMembers`, so `validateAggregatorProverMembers`
-  is a pure function of the context and tests set a struct field rather than
-  mutating process-wide env state. The EVM-shape, non-zero, has-code,
-  `chainIdByDomain`-presence, and `provenIntents`-shape checks still apply, but
-  **domain-lane verification is skipped entirely** for members admitted this
-  way — there is no per-lane check to skip to, because a member outside the
-  matched set never reaches the domain-config loop. A `CCIPProver` does **not**
-  need this hatch: name it in `CCIP_PROVER` and it is verified like the others
-  (and setting the hatch does not skip those checks). Any member
-  admitted via this hatch requires **out-of-band** verification of its domain
-  table against the bridge operator's published values before deployment —
-  leave the hatch unset unless you have done that audit.
+- Set release topology, constructor inputs, and salts through the files documented in [`RELEASE.md`](./RELEASE.md). The Deploy workflow uses `DEPLOYER_PRIVATE_KEY` from its environment; it does not read bridge settings from `.env`.
+- [`deployments/chains.json`](./deployments/chains.json) holds operating settings such as RPC provider, fee caps, and explorer verification.
+- Standalone gateway-factory and Tron tools have separate inputs; see [`scripts/README.md`](./scripts/README.md).
 
 ## Integration Notes
 

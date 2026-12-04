@@ -245,16 +245,8 @@ yarn lint && yarn test
 
 ### Development Workflow
 
-```bash
-# Start local development environment
-# (Configure your local chain setup as needed)
-
-# Deploy contracts locally
-forge script scripts/Deploy.s.sol --broadcast --rpc-url localhost
-
-# Run tests against deployed contracts
-forge test --rpc-url localhost
-```
+Run `forge test` for isolated contract tests. To interact with contracts on a
+persistent local node, follow [Local development](#local-development).
 
 ## Contracts
 
@@ -426,21 +418,27 @@ fails in the plan job, before any key is used.
 
 ### Local development
 
-`scripts/Deploy.s.sol` and the other Foundry deploy scripts are for local and test
-networks only. They are **not** the production path: what they deploy does not land at a
-release's addresses.
+For manual testing, start a fresh Anvil with `anvil` in a separate terminal.
+Deploy a Portal and its LocalProver using an unlocked account from that node:
 
 ```bash
-# Deploy all contracts to a local chain
-forge script scripts/Deploy.s.sol --broadcast --rpc-url localhost
-
-# With cross-VM prover support
-HYPER_CROSS_VM_PROVERS="0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef" \
-  forge script scripts/Deploy.s.sol --broadcast --rpc-url localhost
+set -o pipefail
+rpc=http://127.0.0.1:8545
+account=$(cast rpc --rpc-url "$rpc" eth_accounts | jq -er '.[0]')
+portal=$(forge create contracts/Portal.sol:Portal --rpc-url "$rpc" --from "$account" \
+  --unlocked --broadcast --json \
+  --constructor-args 0x0000000000000000000000000000000000000000 | jq -er '.deployedTo')
+local_prover=$(forge create contracts/prover/LocalProver.sol:LocalProver --rpc-url "$rpc" \
+  --from "$account" --unlocked --broadcast --json --constructor-args "$portal" | jq -er '.deployedTo')
+printf 'Portal: %s\nLocalProver: %s\n' "$portal" "$local_prover"
 ```
 
-For a test network, create a `.env` file based on `.env.example` and pass its RPC URL
-instead of `localhost`.
+These are local addresses, not release addresses. For cross-chain deployment
+tests, use the fixtures that start their own Anvil nodes:
+
+```bash
+DEPLOYER_E2E=1 yarn test:ts --runInBand scripts/deployer/tests/deploy.spec.ts
+```
 
 ## Agent operations skills
 

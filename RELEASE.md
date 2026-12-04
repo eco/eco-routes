@@ -493,18 +493,13 @@ A repository administrator sets these once:
 
 ## Not part of a release
 
-- **Deployment.** A release deploys nothing. `scripts/Deploy.s.sol` remains
-  for local use; what it deploys does not land at a release's addresses.
+- **Deployment.** A release deploys nothing. Use the
+  [Deploy workflow](skills/routes-evm-deploy/SKILL.md) for released contracts.
 - **npm.** `@eco-foundation/routes-ts` is published by hand from the release
   assets.
 
-### Manual deployments with `scripts/Deploy.s.sol`
+### Deployment compatibility
 
-- **New root `SALT` for every Portal.** That script derives each prover's
-  CREATE3 address from the deployer and `SALT` alone. With an unchanged `SALT`
-  every prover lands on the previous address, where a prover bound to the old
-  Portal already lives. The script fails before broadcast in that case; the
-  fix is a new root `SALT`, not an override.
 - **Never cross prover generations (burn risk).** The proven-cancellation
   sentinel `CANCELLED` (the low 20 bytes of
   `keccak256("eco.portal.intent.cancelled")`,

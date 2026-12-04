@@ -232,11 +232,10 @@ contract AggregatorProver is IProver, ERC165, Whitelist {
      *      challenge on its wrong-destination branch, so a second `withdraw`
      *      pays, but `_validateRefund` reads the same shadowed value, never
      *      forwards a challenge, and past `reward.deadline` refunds the
-     *      creator while the solver who delivered goes unpaid. The mitigation
-     *      is `Deploy.validateAggregatorProverMembers`, which admits only
-     *      provers whose `destination` is attested: `MessageBridgeProver`
-     *      descendants (`HyperProver`, `MetaProver`, `LayerZeroProver`,
-     *      `CCTPProver`), which cross-check it against the bridge origin
+     *      creator while the solver who delivered goes unpaid. Release
+     *      validation admits only provers whose `destination` is attested:
+     *      `MessageBridgeProver` descendants (`HyperProver`, `MetaProver`,
+     *      `LayerZeroProver`, `CCIPProver`), which cross-check it against the bridge origin
      *      domain in `_handleCrossChainMessage`, and `PolymerProver`, whose
      *      `validate` reverts unless Polymer's attested chain equals the
      *      chain-ID header the destination Portal wrote (the same `CHAIN_ID`
@@ -246,17 +245,12 @@ contract AggregatorProver is IProver, ERC165, Whitelist {
      *      `MetaProver` resolve an unregistered domain via
      *      `chainId != 0 ? chainId : originDomain`, so they do NOT fail closed:
      *      an omitted lane records `destination = originDomain`, a non-zero and
-     *      plausible-looking WRONG chain id. For those two the deploy validator
-     *      therefore also REQUIRES a non-empty domain config and round-trips
-     *      every configured lane, so "bridge-attested" does not silently reduce
-     *      to "the bridge's domain id happens to equal the chain id".
-     *      `LayerZeroProver` needs no such requirement: its strict
-     *      domain->chainId map has no fallback and reverts `UnregisteredDomain`.
+     *      plausible-looking WRONG chain id. Release validation requires
+     *      explicit domain config and checks it against the release topology,
+     *      rather than relying on that fallback. `LayerZeroProver` has no
+     *      fallback and reverts `UnregisteredDomain`.
      *
-     *      Members admitted through
-     *      `AGGREGATOR_PROVER_ALLOW_UNVERIFIED_MEMBERS` skip the per-lane check
-     *      entirely and are audited out-of-band. The withdraw/refund asymmetry
-     *      itself remains in `IntentSource`.
+     *      The withdraw/refund asymmetry itself remains in `IntentSource`.
      * @param intentHash The intent hash to query
      * @return First non-zero member proof, or a zero ProofData if none
      */
