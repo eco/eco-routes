@@ -10,7 +10,10 @@
       "contract": "contracts/HyperProver.sol:HyperProver",
       "args": {
         "portal": "@Portal",
-        "provers": ["@self", "$solana_hyper_prover"],
+        "provers": [
+          "@self",
+          "0x0000000000000000000000000000000000000000000000000000000000000001"
+        ],
         "domainConfig": [
           { "domain": 1, "chainId": 1 },
           { "domain": 10, "chainId": 10 }

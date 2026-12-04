@@ -121,6 +121,7 @@ describe('buildRelease', () => {
       'SHA256SUMS',
       'addresses.json',
       'instances.json',
+      'protocol-pins.json',
       'release-manifest.json',
       'salts.json',
       'service-addresses.json',
@@ -132,6 +133,17 @@ describe('buildRelease', () => {
     expect(first.summary).toContain(
       '| 1 | Ethereum | Portal, HyperProver, AggregatorProver |',
     )
+  })
+
+  it('rejects incomplete source pins before stamping contracts', () => {
+    const root = checkout()
+    fs.writeFileSync(
+      path.join(root, 'release', 'protocol-pins.json'),
+      '{"schema":1,"chains":{}}',
+    )
+
+    expect(() => build(root, '1.0.0')).toThrow(/protocol-pins\.json.*missing/)
+    expect(versions(root).Portal).toBe('0.0.0')
   })
 
   it('publishes the released address of each instance only on its configured chains', () => {
@@ -190,6 +202,12 @@ describe('buildRelease', () => {
     }
 
     expect(wiring.version).toBe('1.0.0')
+    expect(wiring.chains['1'].contracts.HyperProver.runtimeCodeHash).toMatch(
+      /^0x[0-9a-f]{64}$/,
+    )
+    expect(wiring.chains['1'].contracts.HyperProver.runtimeCodeHash).not.toBe(
+      wiring.chains['10'].contracts.HyperProver.runtimeCodeHash,
+    )
     expect(wiring.chains['10']).toEqual({
       name: 'Optimism',
       contracts: {
@@ -229,10 +247,11 @@ describe('buildRelease', () => {
           contract: contract('HyperProver'),
           codeVersion: '1.0.0',
           address: HyperProver.address,
+          runtimeCodeHash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
           constructor: {
             mailbox: '$mailbox',
             portal: Portal.address,
-            provers: [pad(HyperProver.address), '$solana_hyper_prover'],
+            provers: [pad(HyperProver.address), pad('0x01')],
             domainConfig: [
               { domain: '1', chainId: '1' },
               { domain: '10', chainId: '10' },
@@ -341,6 +360,13 @@ describe('buildRelease', () => {
     const root = prepareTron(0, 0)
     const before = build(root, '1.0.0').addresses
     const native = before.production.HyperProverTron
+    expect(JSON.parse(dist(root)['protocol-pins.json']).chains[tron]).toEqual({
+      hyperlane: { mailbox: DEPLOYER },
+    })
+    expect(
+      JSON.parse(dist(root)['wiring.json']).chains[tron].contracts
+        .HyperProverTron.runtimeCodeHash,
+    ).toBeUndefined()
     const manifest = JSON.parse(dist(root)['release-manifest.json'])
     const factory = '0xadbad184d33775a855eb40008752a23d5da34db0'
     expect(manifest.factories.tronCreate2).toEqual({
@@ -707,6 +733,23 @@ describe('buildRelease', () => {
       tampered((dir) => fs.rmSync(path.join(dir, 'IPortal.abi.json'))),
     ).toThrow('The release lacks IPortal.abi.json')
     expect(
+      tampered((dir) => fs.rmSync(path.join(dir, 'protocol-pins.json'))),
+    ).toThrow('The release lacks protocol-pins.json')
+    expect(
+      tampered((dir) =>
+        rewrite<{ chains: Record<string, unknown> }>(
+          dir,
+          'protocol-pins.json',
+          (pins) => {
+            delete pins.chains['10']
+          },
+        ),
+      ),
+    ).toThrow(/protocol-pins\.json.*missing.*10/)
+    expect(
+      tampered((dir) => rewrite(dir, 'protocol-pins.json', () => undefined)),
+    ).toThrow('protocol-pins.json is not canonical')
+    expect(
       tampered((dir) =>
         rewrite(dir, 'release-manifest.json', (manifest) => {
           manifest.deployer = '0x2222222222222222222222222222222222222222'
@@ -723,7 +766,7 @@ describe('buildRelease', () => {
     expect(
       tampered((dir) =>
         rewrite<any>(dir, 'wiring.json', (wiring) => {
-          delete wiring.chains['10'].contracts.AggregatorProver.runtimeCodeHash
+          delete wiring.chains['10'].contracts.HyperProver.runtimeCodeHash
         }),
       ),
     ).toThrow(

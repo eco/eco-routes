@@ -49,6 +49,13 @@ import {
   type AddressesFile,
   type ContractBuild,
 } from './derive'
+import {
+  fixedTronMailbox,
+  parseProtocolPins,
+  PROTOCOL_PINS,
+  resolveProtocolPins,
+  type ProtocolPins,
+} from './protocol-pins'
 import { topologyProblems, validateConfig } from './rules'
 import {
   downloadProgramIds,
@@ -301,7 +308,7 @@ interface CodeRun {
 }
 
 /** Where a runtime code hash belongs */
-type CodeSlot = Pick<CodeRun, 'chain' | 'of'>
+type CodeSlot = Pick<CodeRun, 'chain' | 'of'> & { mailbox?: Address }
 
 /** Every instance's address on one chain, as `@Name` resolves there */
 function addressesOn(
@@ -480,26 +487,33 @@ function solanaPrograms(programIds: Buffer): Record<string, string> {
 
 /**
  * Where the release fixes deployed code completely, so its runtime code hash
- * is published: each EVM CREATE2 instance (the same constructor input on
- * each chain it is listed on) with no deployment input, and what each EVM
- * Portal creates. Instances with a deployment input store it in an
- * immutable, and Tron's TVM is not the EVM, so their deployed code is a
- * deployment record.
+ * is published: EVM CREATE2 instances without deployment inputs, EVM
+ * HyperProver with its pinned mailbox, and what each EVM Portal creates.
+ * The other instances still need live deployment inputs or TVM execution.
  */
 function fixedCode(
   config: ReleaseConfig,
   topology: Topology,
   addresses: AddressesFile,
+  pins: ProtocolPins,
 ): CodeSlot[] {
   return Object.entries(topology).flatMap(([chain, { instances }]) =>
     instances.flatMap((name) => {
       const instance = config.production[name]
       const record = recordOn(addresses, name, chain)
-      const isFixed =
+      const deployArgs = instance.deployArgs ?? []
+      const mailbox =
+        name === 'HyperProver' &&
         !instance.tvm &&
-        record.kind === 'create2' &&
-        (instance.deployArgs ?? []).length === 0
-      const own: CodeSlot[] = isFixed ? [{ chain, of: { instance: name } }] : []
+        record.kind === 'create3' &&
+        deployArgs.length === 1 &&
+        deployArgs[0] === 'mailbox'
+          ? pins.chains[chain]?.hyperlane?.mailbox
+          : undefined
+      const isFixed =
+        !instance.tvm && record.kind === 'create2' && deployArgs.length === 0
+      const own: CodeSlot[] =
+        isFixed || mailbox ? [{ chain, of: { instance: name }, mailbox }] : []
 
       if (!isEvmPortal(instance)) return own
 
@@ -577,7 +591,14 @@ function executeFixedCode(
 ): Pick<Executed, 'runtimeCodeHashes' | 'creationCodeHashes'> {
   const runs = slots.map((slot) =>
     'instance' in slot.of
-      ? instanceRun(config, addresses, artifacts, slot.chain, slot.of.instance)
+      ? instanceRun(
+          config,
+          addresses,
+          artifacts,
+          slot.chain,
+          slot.of.instance,
+          slot.mailbox,
+        )
       : {
           ...slot,
           deployer: recordOn(addresses, slot.of.portal, slot.chain).address,
@@ -679,13 +700,14 @@ function encodeRuns(runs: CodeRun[]): Hex {
   )
 }
 
-/** The init code of one instance on one chain, checked against the address that commits to it */
+/** The init code of one instance on one chain */
 function instanceRun(
   config: ReleaseConfig,
   addresses: AddressesFile,
   artifacts: Record<string, Artifact>,
   chain: string,
   name: string,
+  mailbox?: Address,
 ): CodeRun {
   const instance = config.production[name]
   const record = recordOn(addresses, name, chain)
@@ -693,12 +715,22 @@ function instanceRun(
   const { abi, bytecode } = artifacts[instance.contract]
   const initCode = concat([
     bytecode.object,
-    encodeArgs(constructorInputs(abi), args, {
-      addresses: addressesOn(config, addresses, chain),
-    }),
+    encodeArgs(
+      constructorInputs(abi),
+      mailbox ? { ...args, mailbox: '$mailbox' } : args,
+      {
+        addresses: addressesOn(config, addresses, chain),
+        ...(mailbox && {
+          self: record.address,
+          chainId: Number(chain),
+          inputs: { mailbox },
+        }),
+      },
+    ),
   ])
 
-  if (keccak256(initCode) !== record.initCodeHash) {
+  // CREATE3 addresses do not commit to constructor bytecode.
+  if (!mailbox && keccak256(initCode) !== record.initCodeHash) {
     throw new Error(
       `${name} on chain ${chain}: the init code to run is not the one its address commits to`,
     )
@@ -1025,6 +1057,7 @@ export function verifyDist(outDir: string, prefix?: string): void {
     ),
     'salts.json',
     TOPOLOGY,
+    PROTOCOL_PINS,
     SERVICE_ADDRESSES,
     WIRING,
   ].filter((file) => !files.includes(file))
@@ -1083,6 +1116,17 @@ export function verifyDist(outDir: string, prefix?: string): void {
 
   const topology = readTopology(read(TOPOLOGY), config)
   assertTopology(read('instances.json'), topology)
+  const publishedPins = read(PROTOCOL_PINS)
+  const pins = parseProtocolPins(JSON.parse(publishedPins), topology)
+  if (publishedPins !== json(pins)) {
+    throw new Error(`${PROTOCOL_PINS} is not canonical`)
+  }
+  if (
+    pins.chains[TRON_CHAIN_ID]?.hyperlane?.mailbox !==
+    fixedTronMailbox(topology, config, addresses.deployer)
+  ) {
+    throw new Error(`${PROTOCOL_PINS} disagrees with HyperProverTron mailbox`)
+  }
 
   const service = serviceAddresses(topology, addresses)
   if (read(SERVICE_ADDRESSES) !== json(service)) {
@@ -1095,7 +1139,7 @@ export function verifyDist(outDir: string, prefix?: string): void {
   )
   const published = read(WIRING)
   const executed = executedOf(JSON.parse(published))
-  assertExecuted(fixedCode(config, topology, addresses), executed)
+  assertExecuted(fixedCode(config, topology, addresses, pins), executed)
 
   if (
     published !==
@@ -1143,6 +1187,11 @@ export function buildRelease(options: BuildOptions): string {
   const topology = readTopology(topologyFile.toString(), config)
   assertTopology(instancesFile.toString(), topology)
   assertDeployer(options.deployer)
+  const pins = resolveProtocolPins(
+    JSON.parse(fs.readFileSync(inRoot('release', PROTOCOL_PINS), 'utf8')),
+    topology,
+    fixedTronMailbox(topology, config, options.deployer),
+  )
 
   const released = Array.from(
     new Set(Object.values(config.production).map(({ contract }) => contract)),
@@ -1221,7 +1270,7 @@ export function buildRelease(options: BuildOptions): string {
     }),
     ...executeFixedCode(
       rootDir,
-      fixedCode(config, topology, addresses),
+      fixedCode(config, topology, addresses, pins),
       config,
       addresses,
       {
@@ -1241,6 +1290,7 @@ export function buildRelease(options: BuildOptions): string {
     'instances.json': instancesFile,
     'salts.json': saltsFile,
     [TOPOLOGY]: topologyFile,
+    [PROTOCOL_PINS]: json(pins),
     [SERVICE_ADDRESSES]: json(service),
     [WIRING]: json(
       wiring(
