@@ -81,10 +81,15 @@ Read every chain's table:
 | Status        | Meaning                                                                            | Action               |
 | ------------- | ---------------------------------------------------------------------------------- | -------------------- |
 | `New`         | No code at the address; the fork replay deployed it                                | `Deploy`, `Verify`   |
-| `Live`        | Code and constructor-written storage equal the fork replay                         | `Verify`             |
+| `Live`        | Code and constructor state match the release                                       | `Verify`             |
 | `Foreign`     | Other code at the address, or the same code with other deployment inputs           | None. The plan fails |
 | `Pending`     | The deployer has an unconfirmed transaction on the chain                           | None. The plan fails |
 | `Unsupported` | Preflight, fork replay or a dependency failed, or an unchanged instance is missing | None. The plan fails |
+
+For occupied LayerZero addresses, the plan checks the released runtime hash,
+the prover's domain mappings, and the locked EndpointV2 pathways at the same
+block. It does not replay the constructor: EndpointV2 rejects setting an
+already-pinned library to the same value.
 
 Also check, per chain and instance: one address per instance across chains, the decoded constructor arguments against `deployments/chains.json` and the release, the fork-replay `reason` of any failure, `external` storage the constructor writes elsewhere (for example a LayerZero delegate), gas and the required balance against the deployer's balance. The plan ends with `combined hash: 0x…`. A plan that fails on any chain has no approvable hash: the list is reviewed and deployed as a whole. Report every non-`New`, non-`Live` row and its reason.
 

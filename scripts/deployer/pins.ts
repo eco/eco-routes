@@ -7,12 +7,13 @@ import {
   type Address,
   type Hex,
 } from 'viem'
-import { TRON_CHAIN_ID } from '../release/config'
+import { integer, TRON_CHAIN_ID } from '../release/config'
 import { pinGroup } from '../release/protocol-pins'
 import { rpcUrl } from './chains'
 import { hyperlaneIsmPin } from './hyperlane-ism'
 import {
   verifyBornLockedLayerZero,
+  verifyLayerZeroDomains,
   type BornLockedLayerZeroInput,
 } from './layerzero-pins'
 import { describeError } from './redact'
@@ -54,26 +55,29 @@ interface ChainTargets {
   hyperlane?: NonNullable<Protocols['hyperlane']> & { recipient: Address }
   cctp?: Protocols['cctp']
   ccip?: NonNullable<Protocols['ccip']> & { recipient: Address }
-  layerzero?: BornLockedLayerZeroInput
+  layerzero?: BornLockedLayerZeroInput & { remoteChainIds?: readonly bigint[] }
 }
 
 function lockedLayerZeroPins(
   reader: PinReader,
-  target: BornLockedLayerZeroInput,
+  target: NonNullable<ChainTargets['layerzero']>,
 ) {
   const { endpoint, lzConfig } = target
 
-  return verifyBornLockedLayerZero(reader, target).then((observed) =>
-    Promise.all([
-      externalPin(reader, endpoint, 'LayerZero EndpointV2'),
-      externalPin(reader, lzConfig.sendLibrary, 'LayerZero send library'),
-      externalPin(reader, lzConfig.receiveLibrary, 'LayerZero receive library'),
-    ]).then(([endpointCode, sendLibraryCode, receiveLibraryCode]) => ({
+  return Promise.all([
+    verifyBornLockedLayerZero(reader, target),
+    target.remoteChainIds &&
+      verifyLayerZeroDomains(reader, target, target.remoteChainIds),
+    externalPin(reader, endpoint, 'LayerZero EndpointV2'),
+    externalPin(reader, lzConfig.sendLibrary, 'LayerZero send library'),
+    externalPin(reader, lzConfig.receiveLibrary, 'LayerZero receive library'),
+  ]).then(
+    ([observed, , endpointCode, sendLibraryCode, receiveLibraryCode]) => ({
       ...observed,
       endpointCode,
       sendLibraryCode,
       receiveLibraryCode,
-    })),
+    }),
   )
 }
 
@@ -320,32 +324,41 @@ function ccipPin(
   })
 }
 
-function layerZeroTarget(
-  { address, constructor: { domainConfig } }: ChainPlan['instances'][number],
+export function layerZeroTarget(
+  {
+    address,
+    constructor: { domainConfig },
+  }: Pick<ChainPlan['instances'][number], 'address' | 'constructor'>,
   policy: Protocols['layerzero'],
   blockNumber: bigint,
-): BornLockedLayerZeroInput {
+): BornLockedLayerZeroInput & { remoteChainIds: bigint[] } {
   if (!policy || !Array.isArray(domainConfig)) {
     throw new Error(
       `${address}: missing released LayerZero policy or domain table`,
     )
   }
 
-  const remoteEids = domainConfig.map(({ domain }) => {
+  const domains = domainConfig.map(({ domain, chainId }) => {
     const eid = Number(domain)
+    const chain = integer(chainId)
 
     if (!Number.isInteger(eid) || eid <= 0 || eid > 0xffffffff) {
       throw new Error(`${address}: invalid released LayerZero EID`)
     }
 
-    return eid
+    if (chain === undefined || chain <= 0n || chain >= 1n << 64n) {
+      throw new Error(`${address}: invalid released LayerZero chain ID`)
+    }
+
+    return { eid, chain }
   })
 
   return {
     endpoint: policy.endpoint,
     recipient: address,
     localEid: policy.eid,
-    remoteEids,
+    remoteEids: domains.map(({ eid }) => eid),
+    remoteChainIds: domains.map(({ chain }) => chain),
     blockNumber,
     lzConfig: policy.lzConfig,
   }
@@ -421,6 +434,8 @@ function chainTargets(
   const layerzero = chain.instances.find(
     ({ instance }) => pinGroup(instance) === 'layerzero',
   )
+  const layerZeroInput =
+    layerzero && layerZeroTarget(layerzero, protocols?.layerzero, block)
 
   return {
     instances,
@@ -439,8 +454,10 @@ function chainTargets(
       protocols?.ccip && {
         ccip: { ...protocols.ccip, recipient: ccip.address },
       }),
-    ...(layerzero && {
-      layerzero: layerZeroTarget(layerzero, protocols?.layerzero, block),
+    ...(layerZeroInput && {
+      layerzero: tron
+        ? { ...layerZeroInput, remoteChainIds: undefined }
+        : layerZeroInput,
     }),
   }
 }

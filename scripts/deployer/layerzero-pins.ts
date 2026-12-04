@@ -15,6 +15,7 @@ import type { PinReader } from './pins'
 // LayerZero v2 EndpointV2, IMessageLibManager, SendUln302 and ReceiveUln302.
 const getters = parseAbi([
   'function ENDPOINT() view returns (address)',
+  'function chainIdByDomain(uint64) view returns (uint64)',
   'function delegates(address oapp) view returns (address)',
   'function blockedLibrary() view returns (address)',
   'function getSendLibrary(address sender, uint32 dstEid) view returns (address lib)',
@@ -85,6 +86,29 @@ export interface BornLockedLayerZeroInput {
     sendConfirmations: string
     receiveConfirmations: readonly string[]
   }
+}
+
+export function verifyLayerZeroDomains(
+  reader: Pick<PinReader, 'call'>,
+  {
+    recipient,
+    remoteEids,
+  }: Pick<BornLockedLayerZeroInput, 'recipient' | 'remoteEids'>,
+  remoteChainIds: readonly bigint[],
+): Promise<void[]> {
+  return Promise.all(
+    remoteEids.map((eid, index) =>
+      read(reader, recipient, 'chainIdByDomain', [BigInt(eid)]).then(
+        (actual) => {
+          if (actual !== remoteChainIds[index]) {
+            throw new Error(
+              `LayerZero EID ${eid}: stored chain ID ${actual} differs from the release pin`,
+            )
+          }
+        },
+      ),
+    ),
+  )
 }
 
 /**

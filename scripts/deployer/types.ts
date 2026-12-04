@@ -158,7 +158,7 @@ export interface InstancePlan {
   /** Why the status is not `New` or `Live` */
   reason?: string
   actions: Action[]
-  /** The fork replay's result, which `Live` and every deployment are compared with */
+  /** Expected runtime and any storage slots from a constructor replay. */
   expected: {
     runtimeCodeHash: Hex
     /** Storage slot → value the constructor wrote at the address */

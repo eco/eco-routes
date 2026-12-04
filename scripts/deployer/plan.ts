@@ -15,7 +15,13 @@ import {
 } from 'viem'
 import { instanceOrder, TRON_CHAIN_ID } from '../release/config'
 import { canonical, guardedSalt } from '../release/derive'
+import { pinGroup } from '../release/protocol-pins'
 import { chainsFileProblems, rpcUrl } from './chains'
+import {
+  verifyBornLockedLayerZero,
+  verifyLayerZeroDomains,
+} from './layerzero-pins'
+import { layerZeroTarget } from './pins'
 import { describeError } from './redact'
 import { Fork, type ReplayResult } from './replay'
 import { isEmptyCode, read, readClient } from './rpc'
@@ -295,6 +301,59 @@ interface Classified {
   reason?: string
 }
 
+/** Reapplying a library setting to the same OApp reverts with LZ_SameValue. */
+function classifyLiveLayerZero(
+  chain: EvmChain,
+  release: LoadedRelease,
+  target: Target,
+  code: Hex,
+): Promise<Classified> {
+  const expected = target.expectedRuntimeCodeHash
+
+  if (!expected) {
+    return Promise.resolve({
+      status: 'Unsupported',
+      reason: 'LayerZero runtime code hash is missing from wiring.json',
+    })
+  }
+
+  if (keccak256(code) !== expected) {
+    return Promise.resolve({
+      status: 'Foreign',
+      reason: 'the live LayerZero runtime code hash differs from wiring.json',
+    })
+  }
+
+  const { client, block, chainId } = chain
+  const address = target.record.address
+
+  return Promise.resolve()
+    .then(() => {
+      const policy = layerZeroTarget(
+        { address, constructor: target.constructor },
+        release.protocolPins.chains[chainId]?.layerzero,
+        block,
+      )
+
+      const reader = {
+        call: (to: Address, data: Hex) =>
+          client
+            .call({ to, data, blockNumber: block })
+            .then(({ data }) => data),
+      }
+
+      return Promise.all([
+        verifyBornLockedLayerZero(reader, policy),
+        verifyLayerZeroDomains(reader, policy, policy.remoteChainIds),
+      ])
+    })
+    .then((): Classified => ({ status: 'Live' }))
+    .catch((error): Classified => ({
+      status: 'Foreign',
+      reason: `cannot verify locked LayerZero state: ${describeError(error)}`,
+    }))
+}
+
 /** Plan §4.7.2's table for one instance whose dependencies are already classified */
 function classify(
   chain: EvmChain,
@@ -374,8 +433,8 @@ function blockedBy(
 
 function instancePlan(
   target: Target,
-  replayed: ReplayResult,
   classified: Classified,
+  replayed?: ReplayResult,
 ): InstancePlan {
   const { record } = target
   const actions: InstancePlan['actions'] =
@@ -399,17 +458,21 @@ function instancePlan(
     ...(classified.reason && { reason: classified.reason }),
     actions,
     expected: {
-      runtimeCodeHash: replayed.runtimeCodeHash,
-      slots: replayed.slots,
+      runtimeCodeHash:
+        replayed?.runtimeCodeHash ??
+        target.expectedRuntimeCodeHash ??
+        keccak256('0x'),
+      slots: replayed?.slots ?? {},
     },
-    gasUsed: replayed.gasUsed.toString(),
+    gasUsed: (replayed?.gasUsed ?? 0n).toString(),
     created: target.created.map((created) => ({
       ...created,
-      runtimeCodeHash: replayed.created[created.address] ?? keccak256('0x'),
+      runtimeCodeHash: replayed?.created[created.address] ?? keccak256('0x'),
     })),
-    ...(Object.keys(replayed.external).length > 0 && {
-      external: replayed.external,
-    }),
+    ...(replayed &&
+      Object.keys(replayed.external).length > 0 && {
+        external: replayed.external,
+      }),
   }
 }
 
@@ -449,6 +512,7 @@ function classifyAll(
 
     return target ? [target] : []
   })
+  let fork: Promise<Fork> | undefined
 
   return Promise.all(
     all.map(({ record }) =>
@@ -460,37 +524,63 @@ function classifyAll(
       ),
     ),
   ).then((codes) =>
-    Fork.start(url, chain.block).then((fork) =>
-      all
-        .reduce<Promise<InstancePlan[]>>(
-          (planned, target, index) =>
-            planned.then((done) =>
-              fork
-                .replay(
+    all
+      .reduce<Promise<InstancePlan[]>>(
+        (planned, target, index) =>
+          planned.then((done) => {
+            const finish = (
+              classified: Classified,
+              replayed?: ReplayResult,
+            ) => {
+              statuses.set(target.instance, classified.status)
+
+              return selected.has(target.instance)
+                ? [...done, instancePlan(target, classified, replayed)]
+                : done
+            }
+            const code = codes[index]
+            const blocked = blockedBy(target, statuses, selected)
+
+            if (
+              code !== undefined &&
+              !isEmptyCode(code) &&
+              pinGroup(target.instance) === 'layerzero'
+            ) {
+              return blocked
+                ? finish({ status: 'Unsupported', reason: blocked })
+                : classifyLiveLayerZero(chain, release, target, code).then(
+                    (classified) => finish(classified),
+                  )
+            }
+
+            fork ??= Fork.start(url, chain.block)
+
+            return fork
+              .then((replay) =>
+                replay.replay(
                   target,
                   chain.deployer,
                   release.artifacts[target.contract].abi,
-                )
-                .then((replayed) =>
-                  classify(
-                    chain,
-                    target,
-                    replayed,
-                    !isEmptyCode(codes[index]),
-                    blockedBy(target, statuses, selected),
-                  ).then((classified) => {
-                    statuses.set(target.instance, classified.status)
-
-                    return selected.has(target.instance)
-                      ? [...done, instancePlan(target, replayed, classified)]
-                      : done
-                  }),
                 ),
-            ),
-          Promise.resolve([]),
-        )
-        .finally(() => fork.stop()),
-    ),
+              )
+              .then((replayed) =>
+                classify(
+                  chain,
+                  target,
+                  replayed,
+                  !isEmptyCode(code),
+                  blocked,
+                ).then((classified) => finish(classified, replayed)),
+              )
+          }),
+        Promise.resolve([]),
+      )
+      .finally(() =>
+        fork?.then(
+          (active) => active.stop(),
+          () => undefined,
+        ),
+      ),
   )
 }
 

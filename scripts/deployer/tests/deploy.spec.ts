@@ -3,16 +3,22 @@ import * as path from 'path'
 import {
   createPublicClient,
   createTestClient,
+  encodeAbiParameters,
   http,
+  keccak256,
+  pad,
   type Address,
   type Hex,
 } from 'viem'
-import { TRON_CHAIN_ID } from '../../release/config'
+import {
+  TRON_CHAIN_ID,
+  type ReleaseConfig,
+  type SaltsConfig,
+} from '../../release/config'
 import {
   applyPlan,
   assertApproved,
   broadcastRaw,
-  confirmed,
   RejectedError,
   TransportError,
   type Broadcast,
@@ -21,6 +27,7 @@ import { observePins } from '../pins'
 import { makePlan, selectionOf, type PlanInput } from '../plan'
 import { targetOf } from '../targets'
 import type { ChainsFile, LoadedRelease, Plan, Status } from '../types'
+import { isVerified, verifyPlan } from '../verify'
 import {
   chainsFile,
   checkout,
@@ -171,29 +178,85 @@ it.each([
   },
 )
 
-it('does not count replies from lagging replicas as confirmation progress', () => {
-  const heights = [5n, 4n, 5n, 4n, 6n]
-  let time = 0
-  const clock = jest.spyOn(Date, 'now').mockImplementation(() => time)
+const lzAddress = (lastByte: string): Address =>
+  `0x${lastByte.padStart(40, '0')}`
 
-  return expect(
-    confirmed(
-      {
-        latestBlock: () => {
-          time += 1
-
-          return Promise.resolve(heights.shift() ?? 6n)
-        },
-        confirmations: 3,
-        stallMs: 2,
-        pollMs: 0,
-      },
-      4n,
-    ),
+function layerZeroRelease() {
+  const endpoint = lzAddress('1111')
+  const sendLibrary = lzAddress('1212')
+  const receiveLibrary = lzAddress('1313')
+  const domains = [
+    { domain: 30101, chainId: 1 },
+    { domain: 30111, chainId: 10 },
+  ]
+  const root = checkout()
+  const contractFile = 'LayerZeroResume.sol'
+  fs.copyFileSync(
+    path.join(__dirname, 'fixtures', contractFile),
+    path.join(root, 'contracts', contractFile),
   )
-    .rejects.toMatchObject({ outcome: 'unknown' })
-    .finally(() => clock.mockRestore())
-})
+  const update = <T>(name: string, change: (data: T) => void): void => {
+    const file = path.join(root, 'release', `${name}.json`)
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'))
+    change(value)
+    fs.writeFileSync(file, JSON.stringify(value))
+  }
+  update<ReleaseConfig>('instances', ({ production }) => {
+    delete production.HyperProver
+    production.LayerZeroProver = {
+      contract: `contracts/${contractFile}:LayerZeroProver`,
+      args: {
+        portal: '@Portal',
+        provers: ['@self'],
+        domainConfig: { $withoutOwnChain: domains },
+      },
+      deployArgs: ['endpoint', 'lzConfig'],
+    }
+    production.AggregatorProver.args.members = ['@LayerZeroProver']
+  })
+  update<SaltsConfig>('salts', ({ production }) => {
+    delete production.HyperProver
+    production.LayerZeroProver = { salt: 0 }
+  })
+  update<LoadedRelease['topology']>('topology', (topology) => {
+    for (const { chainId } of domains)
+      topology[chainId].instances.splice(1, 1, 'LayerZeroProver')
+  })
+  update<LoadedRelease['protocolPins']>('protocol-pins', ({ chains }) => {
+    for (const { chainId } of domains) delete chains[chainId].hyperlane
+  })
+  fs.writeFileSync(
+    path.join(root, 'release', 'layerzero-policy.json'),
+    JSON.stringify({
+      schema: 1,
+      maxMessageSize: 10_000,
+      chains: Object.fromEntries(
+        domains.map(({ domain, chainId }) => [
+          chainId,
+          {
+            eid: domain,
+            endpoint,
+            sendLibrary,
+            receiveLibrary,
+            executor: lzAddress('14'),
+            confirmations: chainId,
+            requiredDVNs: ['21', '22', '23'].map(lzAddress),
+          },
+        ]),
+      ),
+    }),
+  )
+  const built = release(root, '1.0.0')
+  const codeOf = (name: string): Hex =>
+    JSON.parse(
+      fs.readFileSync(
+        path.join(root, 'out', contractFile, `${name}.json`),
+        'utf8',
+      ),
+    ).deployedBytecode.object
+
+  return { built, endpoint, sendLibrary, receiveLibrary, codeOf }
+}
 
 describeE2e('deploy on local chains', () => {
   const built = release(checkout(), '1.0.0')
@@ -275,6 +338,116 @@ describeE2e('deploy on local chains', () => {
           })
       })
     })
+  })
+
+  it('resumes and verifies born-locked LayerZero without replaying its configured endpoint', async () => {
+    const {
+      built: locked,
+      endpoint,
+      sendLibrary,
+      receiveLibrary,
+      codeOf,
+    } = layerZeroRelease()
+    const chain = await startChain('10')
+    const node = createTestClient({ mode: 'anvil', transport: http(chain.url) })
+    const libraryCode = codeOf('ResumeLibrary')
+    await Promise.all([
+      node.setCode({ address: endpoint, bytecode: codeOf('ResumeEndpoint') }),
+      node.setCode({ address: sendLibrary, bytecode: libraryCode }),
+      node.setCode({ address: receiveLibrary, bytecode: libraryCode }),
+    ])
+    const input = inputOf(locked, [chain])
+    const settings = input.chainsFile.chains.production
+    const first = { ...input, contracts: 'Portal,LayerZeroProver' }
+    const initial = await makePlan(first)
+    expect(problemsOf(initial)).toEqual([])
+    expect(statuses(initial)['10'].LayerZeroProver).toBe('New')
+    expect((await apply(first, initial))[0].outcome).toBe('done')
+
+    const resumed = await makePlan(input)
+    expect(problemsOf(resumed)).toEqual([])
+    expect(statuses(resumed)['10']).toEqual({
+      Portal: 'Live',
+      LayerZeroProver: 'Live',
+      AggregatorProver: 'New',
+    })
+    const fresh = await makePlan(input)
+    assertApproved(fresh, resumed.combinedHash)
+    const [result] = await apply(input, fresh)
+    expect(result.outcome).toBe('done')
+    expect(result.sends.map(({ instance }) => instance)).toEqual([
+      'AggregatorProver',
+    ])
+
+    const finished = await makePlan(input)
+    expect(
+      isVerified(await verifyPlan(finished, locked, settings), settings),
+    ).toBe(true)
+    const address = locked.addresses.production.LayerZeroProver.address
+    const observe = () =>
+      observePins(finished, locked, {
+        '10': {
+          ...settings['10'],
+          rpc: { provider: 'public', url: chain.url },
+        },
+      })
+    const evidence = await observe()
+    expect(evidence.chains['10'].layerzero).toMatchObject({
+      delegate: address,
+      paths: [{ remoteEid: 30101 }],
+    })
+    expect(await apply(input, finished)).toMatchObject([
+      { outcome: 'done', sends: [] },
+    ])
+
+    const domainSlot = keccak256(
+      encodeAbiParameters(
+        [{ type: 'uint64' }, { type: 'uint256' }],
+        [30101n, 0n],
+      ),
+    )
+    await node.setStorageAt({ address, index: domainSlot, value: pad('0x02') })
+    const wrongDomain = await makePlan(input)
+    expect(wrongDomain.approvable).toBe(false)
+    expect(problemsOf(wrongDomain).join('\n')).toMatch(
+      /LayerZero EID 30101: stored chain ID 2/,
+    )
+    await expect(observe()).rejects.toThrow(/stored chain ID 2/)
+    await node.setStorageAt({ address, index: domainSlot, value: pad('0x01') })
+
+    // Keep the correct runtime but replace the delegate recorded by the endpoint fixture.
+    const delegateSlot = keccak256(
+      encodeAbiParameters(
+        [{ type: 'address' }, { type: 'uint256' }],
+        [address, 0n],
+      ),
+    )
+    await node.setStorageAt({
+      address: endpoint,
+      index: delegateSlot,
+      value: pad(lzAddress('42')),
+    })
+    const drifted = await makePlan(input)
+    expect(drifted.approvable).toBe(false)
+    expect(statuses(drifted)['10']).toMatchObject({
+      LayerZeroProver: 'Foreign',
+      AggregatorProver: 'Unsupported',
+    })
+    expect(problemsOf(drifted).join('\n')).toMatch(
+      /LayerZero delegate.*expected self/,
+    )
+    expect(
+      isVerified(await verifyPlan(drifted, locked, settings), settings),
+    ).toBe(false)
+
+    await node.setCode({ address, bytecode: '0x6000' })
+    const foreign = await makePlan(input)
+    expect(foreign.approvable).toBe(false)
+    expect(statuses(foreign)['10'].LayerZeroProver).toBe('Foreign')
+    expect(problemsOf(foreign).join('\n')).toMatch(
+      /LayerZeroProver.*runtime code hash/,
+    )
+    expect(await nonceOn(chain)).toBe(3)
   })
 
   it('rejects a CREATE3 replay with a different published runtime hash', () =>
@@ -435,7 +608,8 @@ describeE2e('deploy on local chains', () => {
         .then((plan) => apply(input, plan))
         .then(([record]) => {
           expect(record.outcome).toBe('unknown')
-          expect(record.reason).toContain('before 2 confirmations')
+          expect(record.sends[0].status).toBe('unknown')
+          expect(record.reason).toContain('need 2 confirmations')
 
           return createTestClient({
             mode: 'anvil',

@@ -36,7 +36,10 @@ A send without a receipt is ambiguous: it may still land. The deployer stopped t
 
 ## `Foreign`
 
-Other code at a release address, or the release's code built with other deployment inputs (its immutables differ from the fork replay). The address is occupied for good: a factory call for an occupied salt reverts.
+The address is occupied, but the code or state did not verify. For a locked
+LayerZero prover, read the reported runtime, domain, or pathway failure first.
+An unavailable read does not prove a mismatch; re-plan after restoring RPC
+access. Do not retry the constructor at an occupied address.
 
 - Compare `deployments/chains.json` at the planned commit with the inputs the contract was built with. If the chain file is wrong and the deployed contract is right, fix the chain file by pull request and re-plan; the instance then classifies `Live`.
 - If the deployed contract is wrong, the address is lost. The repair is a release that raises the instance's salt (`eco-routes-evm-release`), which moves it and what refers to it. Never change a salt, a chain setting or the release to make a plan green without that review.
@@ -47,7 +50,9 @@ Read the instance's `reason`. A missing dependency or factory, a wrong genesis h
 
 ## Verification only
 
-Tool-side equality (the fork replay) is the trust; explorer publication is not. A red verification never calls for a redeploy, and a redeploy is impossible: the instance is `Live`.
+Tool-side equality is the trust check; explorer publication is not. A red
+explorer verification never calls for a redeploy: a verified `Live` instance
+already occupies the release address.
 
 ```bash
 # WRITE (explorer submissions only, no deployer key, no approval). Needs authorization.

@@ -235,7 +235,7 @@ function broadcastOnce(
   raw: Hex,
   hash: Hex,
   attempt = 1,
-): Promise<TransactionReceipt | undefined> {
+): Promise<void> {
   return run
     .broadcast(run.url, raw)
     .then(() => undefined)
@@ -263,65 +263,107 @@ function broadcastOnce(
 
       if (attempt === 1 && !nonceUsed) throw unknown
 
-      return run.client.getTransactionReceipt({ hash }).catch(() => {
-        throw unknown
-      })
+      return read('receipt', () => run.client.getTransactionReceipt({ hash }))
+        .then(() => undefined)
+        .catch(() => {
+          throw unknown
+        })
     })
-}
-
-/** Polls for the receipt until the chain's timeout; none in time is an unknown outcome */
-function receiptOf(run: EvmApply, hash: Hex, deadline: number) {
-  return run.client.getTransactionReceipt({ hash }).catch((error) => {
-    if (Date.now() >= deadline) {
-      throw new ChainStop(
-        'unknown',
-        `no receipt for ${hash}: ${describeError(error)}`,
-      )
-    }
-
-    return sleep(run.pollMs).then(
-      (): ReturnType<typeof run.client.getTransactionReceipt> =>
-        receiptOf(run, hash, deadline),
-    )
-  })
 }
 
 /** What waiting for confirmations needs of a chain */
 export interface ConfirmationWait {
   latestBlock: () => Promise<bigint>
+  receipt: (
+    hash: Hex,
+  ) => Promise<
+    Pick<
+      TransactionReceipt,
+      'transactionHash' | 'blockNumber' | 'blockHash' | 'status'
+    >
+  >
+  canonicalBlockHash: (block: bigint) => Promise<Hex | null>
   confirmations: number
   stallMs: number
   pollMs: number
 }
 
-/**
- * Waits for the chain's confirmations. A chain that makes no new highest
- * block for its receipt timeout leaves the outcome unknown instead of holding
- * the job; a lower block from a lagging replica is not progress.
- */
-export function confirmed(
+/** Only a new high tip with a current canonical receipt extends the wait. */
+export async function confirmed(
   wait: ConfirmationWait,
-  block: bigint,
-  highest = block,
-  stalledSince = Date.now(),
-): Promise<void> {
-  return read('block number', wait.latestBlock).then((latest) => {
-    if (latest - block + 1n >= BigInt(wait.confirmations)) return undefined
+  hash: Hex,
+): Promise<'success' | 'reverted'> {
+  const confirmations = BigInt(wait.confirmations)
+  let deadline = Date.now() + wait.stallMs
+  let highest = -1n
+  let reason = 'no canonical receipt'
 
-    const isProgress = latest > highest
-    const since = isProgress ? Date.now() : stalledSince
+  while (Date.now() < deadline) {
+    let timer: ReturnType<typeof setTimeout> | number | undefined
+    try {
+      const sample = await Promise.race([
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(resolve, deadline - Date.now())
+        }),
+        read('block number', wait.latestBlock).then(async (latest) => {
+          if (Date.now() >= deadline) return undefined
 
-    if (Date.now() - since >= wait.stallMs) {
-      throw new ChainStop(
-        'unknown',
-        `mined in block ${block}; the chain stopped at block ${highest} before ${wait.confirmations} confirmations`,
-      )
+          const receipt = await read('receipt', () => wait.receipt(hash))
+          if (Date.now() >= deadline) return undefined
+
+          if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+            throw new Error('receipt is for a different transaction')
+          }
+          if (latest < receipt.blockNumber) {
+            throw new Error(
+              `tip ${latest} is behind receipt block ${receipt.blockNumber}`,
+            )
+          }
+          const canonical = await read('canonical block', () =>
+            wait.canonicalBlockHash(receipt.blockNumber),
+          )
+          if (
+            !canonical ||
+            canonical.toLowerCase() !== receipt.blockHash.toLowerCase()
+          ) {
+            throw new Error(
+              `receipt block ${receipt.blockNumber} is not canonical`,
+            )
+          }
+          if (receipt.status !== 'success' && receipt.status !== 'reverted') {
+            throw new Error('invalid receipt status')
+          }
+
+          return { latest, receipt }
+        }),
+      ])
+      const now = Date.now()
+      if (!sample || now >= deadline) break
+
+      const { latest, receipt } = sample
+      if (latest - receipt.blockNumber + 1n >= confirmations) {
+        return receipt.status
+      }
+
+      reason = `receipt in block ${receipt.blockNumber}, tip ${latest}, need ${wait.confirmations} confirmations`
+      if (latest > highest) {
+        highest = latest
+        deadline = now + wait.stallMs
+      }
+    } catch (error) {
+      reason = describeError(error)
+    } finally {
+      clearTimeout(timer)
     }
 
-    return sleep(wait.pollMs).then(() =>
-      confirmed(wait, block, isProgress ? latest : highest, since),
-    )
-  })
+    const remaining = deadline - Date.now()
+    if (remaining > 0) await sleep(Math.min(wait.pollMs, remaining))
+  }
+
+  throw new ChainStop(
+    'unknown',
+    `confirmation timed out for ${hash}: ${reason}`,
+  )
 }
 
 function updateSend(run: EvmApply, send: Send, status: Send['status']): void {
@@ -464,18 +506,7 @@ function sign(
       run.save()
 
       return broadcastOnce(run, raw, hash)
-        .then((receipt) => {
-          updateSend(run, send, 'sent')
-
-          return (
-            receipt ??
-            receiptOf(
-              run,
-              hash,
-              Date.now() + settings.receiptTimeoutSeconds * 1000,
-            )
-          )
-        })
+        .then(() => updateSend(run, send, 'sent'))
         .catch((error) => {
           if (error instanceof ChainStop) {
             updateSend(
@@ -487,37 +518,41 @@ function sign(
 
           throw error
         })
-        .then((receipt) => {
-          if (receipt.status !== 'success') {
-            updateSend(run, send, 'failed')
-            throw new ChainStop(
-              'stopped',
-              `${instance.instance}: the deployment reverted in ${hash}`,
-            )
-          }
-
-          // From here the deployment is mined: any failure to confirm or
-          // read it back is an unknown outcome, never a reason to resend
+        .then(() => {
+          // Once sent, inconclusive confirmation or read-back never triggers another send.
           return confirmed(
             {
               latestBlock: () => run.client.getBlockNumber(),
-              confirmations: run.settings.confirmations,
-              stallMs: run.settings.receiptTimeoutSeconds * 1000,
+              receipt: (hash) => run.client.getTransactionReceipt({ hash }),
+              canonicalBlockHash: (blockNumber) =>
+                run.client.getBlock({ blockNumber }).then(({ hash }) => hash),
+              confirmations: settings.confirmations,
+              stallMs: settings.receiptTimeoutSeconds * 1000,
               pollMs: run.pollMs,
             },
-            receipt.blockNumber,
+            hash,
           )
-            .then(() => isDeployed(run.client, instance))
+            .then<boolean | 'reverted'>((status) =>
+              status === 'reverted' ? status : isDeployed(run.client, instance),
+            )
             .catch((error) => {
               updateSend(run, send, 'unknown')
               throw error instanceof ChainStop
                 ? error
                 : new ChainStop(
                     'unknown',
-                    `${instance.instance}: mined in ${hash}, then ${describeError(error)}`,
+                    `${instance.instance}: sent ${hash}, then ${describeError(error)}`,
                   )
             })
             .then((isLive) => {
+              if (isLive === 'reverted') {
+                updateSend(run, send, 'failed')
+                throw new ChainStop(
+                  'stopped',
+                  `${instance.instance}: the deployment reverted in ${hash}`,
+                )
+              }
+
               if (!isLive) {
                 updateSend(run, send, 'failed')
                 throw new ChainStop(
