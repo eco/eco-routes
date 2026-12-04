@@ -1,7 +1,6 @@
 import {
   concat,
   getAddress,
-  isAddress,
   keccak256,
   pad,
   toFunctionSelector,
@@ -12,7 +11,10 @@ import { TRON_CHAIN_ID } from '../release/config'
 import { pinGroup } from '../release/protocol-pins'
 import { rpcUrl } from './chains'
 import { hyperlaneIsmPin } from './hyperlane-ism'
-import { layerZeroPins } from './layerzero-pins'
+import {
+  verifyBornLockedLayerZero,
+  type BornLockedLayerZeroInput,
+} from './layerzero-pins'
 import { describeError } from './redact'
 import { readClient } from './rpc'
 import type { ChainPlan, ChainSettings, LoadedRelease, Plan } from './types'
@@ -52,7 +54,27 @@ interface ChainTargets {
   hyperlane?: NonNullable<Protocols['hyperlane']> & { recipient: Address }
   cctp?: Protocols['cctp']
   ccip?: NonNullable<Protocols['ccip']> & { recipient: Address }
-  layerzero?: Parameters<typeof layerZeroPins>[1]
+  layerzero?: BornLockedLayerZeroInput
+}
+
+function lockedLayerZeroPins(
+  reader: PinReader,
+  target: BornLockedLayerZeroInput,
+) {
+  const { endpoint, lzConfig } = target
+
+  return verifyBornLockedLayerZero(reader, target).then((observed) =>
+    Promise.all([
+      externalPin(reader, endpoint, 'LayerZero EndpointV2'),
+      externalPin(reader, lzConfig.sendLibrary, 'LayerZero send library'),
+      externalPin(reader, lzConfig.receiveLibrary, 'LayerZero receive library'),
+    ]).then(([endpointCode, sendLibraryCode, receiveLibraryCode]) => ({
+      ...observed,
+      endpointCode,
+      sendLibraryCode,
+      receiveLibraryCode,
+    })),
+  )
 }
 
 function addressWord(
@@ -298,17 +320,14 @@ function ccipPin(
   })
 }
 
-function layerZeroTarget({
-  address,
-  constructor: { endpoint, domainConfig },
-}: ChainPlan['instances'][number]) {
-  if (
-    typeof endpoint !== 'string' ||
-    !isAddress(endpoint) ||
-    !Array.isArray(domainConfig)
-  ) {
+function layerZeroTarget(
+  { address, constructor: { domainConfig } }: ChainPlan['instances'][number],
+  policy: Protocols['layerzero'],
+  blockNumber: bigint,
+): BornLockedLayerZeroInput {
+  if (!policy || !Array.isArray(domainConfig)) {
     throw new Error(
-      `${address}: missing released LayerZero endpoint or domain table`,
+      `${address}: missing released LayerZero policy or domain table`,
     )
   }
 
@@ -322,7 +341,14 @@ function layerZeroTarget({
     return eid
   })
 
-  return { endpoint, recipient: address, remoteEids }
+  return {
+    endpoint: policy.endpoint,
+    recipient: address,
+    localEid: policy.eid,
+    remoteEids,
+    blockNumber,
+    lzConfig: policy.lzConfig,
+  }
 }
 
 export function observeChainPins(reader: PinReader, targets: ChainTargets) {
@@ -340,10 +366,7 @@ export function observeChainPins(reader: PinReader, targets: ChainTargets) {
     targets.hyperlane && hyperlanePins(reader, targets.hyperlane),
     targets.cctp && cctpPins(reader, targets.cctp),
     targets.ccip && ccipPin(reader, targets.ccip),
-    targets.layerzero &&
-      layerZeroPins(reader, targets.layerzero, (address, what) =>
-        externalPin(reader, address, what),
-      ),
+    targets.layerzero && lockedLayerZeroPins(reader, targets.layerzero),
   ]).then(([instances, hyperlane, cctp, ccip, layerzero]) => ({
     instances: Object.fromEntries(instances),
     ...(hyperlane && { hyperlane }),
@@ -353,7 +376,11 @@ export function observeChainPins(reader: PinReader, targets: ChainTargets) {
   }))
 }
 
-function chainTargets(chain: ChainPlan, release: LoadedRelease): ChainTargets {
+function chainTargets(
+  chain: ChainPlan,
+  release: LoadedRelease,
+  block: bigint,
+): ChainTargets {
   const protocols = release.protocolPins.chains[chain.chainId]
   const tron = chain.chainId === TRON_CHAIN_ID
   const instances = chain.instances.flatMap((instance) => {
@@ -391,10 +418,8 @@ function chainTargets(chain: ChainPlan, release: LoadedRelease): ChainTargets {
   const ccip = chain.instances.find(
     ({ instance }) => pinGroup(instance) === 'ccip',
   )
-  // Both VMs deploy this contract, but Tron commits its endpoint via native CREATE2.
   const layerzero = chain.instances.find(
-    ({ contract }) =>
-      contract === 'contracts/prover/LayerZeroProver.sol:LayerZeroProver',
+    ({ instance }) => pinGroup(instance) === 'layerzero',
   )
 
   return {
@@ -414,7 +439,9 @@ function chainTargets(chain: ChainPlan, release: LoadedRelease): ChainTargets {
       protocols?.ccip && {
         ccip: { ...protocols.ccip, recipient: ccip.address },
       }),
-    ...(layerzero && { layerzero: layerZeroTarget(layerzero) }),
+    ...(layerzero && {
+      layerzero: layerZeroTarget(layerzero, protocols?.layerzero, block),
+    }),
   }
 }
 
@@ -453,13 +480,14 @@ function observeChain(
         rpc.call({ ...blockArgs, to, data }).then((result) => result.data),
     }
 
-    return observeChainPins(reader, chainTargets(chain, release)).then((pins) =>
-      getBlock().then((after) => {
-        if (after.hash !== hash || after.number !== number)
-          throw new Error('observation block changed during pin reads')
+    return observeChainPins(reader, chainTargets(chain, release, number)).then(
+      (pins) =>
+        getBlock().then((after) => {
+          if (after.hash !== hash || after.number !== number)
+            throw new Error('observation block changed during pin reads')
 
-        return { block: number.toString(), blockHash: hash, ...pins }
-      }),
+          return { block: number.toString(), blockHash: hash, ...pins }
+        }),
     )
   })
 }

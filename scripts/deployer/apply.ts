@@ -20,7 +20,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { TRON_CHAIN_ID } from '../release/config'
 import { rpcUrl } from './chains'
 import { gasLimit } from './plan'
-import { describeError } from './redact'
+import { describeError, redact } from './redact'
 import { read, readClient } from './rpc'
 import { applyTron } from './tron'
 import type {
@@ -571,7 +571,12 @@ export function applyPlan(
   const save = (): void =>
     fs.writeFileSync(
       context.recordFile,
-      `${JSON.stringify(records, null, 2)}\n`,
+      `${JSON.stringify(
+        records,
+        (_key, value: unknown) =>
+          typeof value === 'string' ? redact(value, context.env) : value,
+        2,
+      )}\n`,
     )
 
   return plan.selection.chains

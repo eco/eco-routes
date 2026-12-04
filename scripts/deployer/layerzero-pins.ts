@@ -1,15 +1,8 @@
 import {
-  BaseError,
-  RawContractError,
-  RpcRequestError,
-  decodeAbiParameters,
   decodeFunctionResult,
-  encodeAbiParameters,
   encodeFunctionData,
   encodeFunctionResult,
   parseAbi,
-  parseAbiParameters,
-  toFunctionSelector,
   zeroAddress,
   type Abi,
   type Address,
@@ -19,38 +12,24 @@ import {
 } from 'viem'
 import type { PinReader } from './pins'
 
-// LayerZero-v2: EndpointV2, IMessageLibManager, and UlnBase (ULN302 config type 2).
+// LayerZero v2 EndpointV2, IMessageLibManager, SendUln302 and ReceiveUln302.
 const getters = parseAbi([
   'function ENDPOINT() view returns (address)',
   'function delegates(address oapp) view returns (address)',
   'function blockedLibrary() view returns (address)',
   'function getSendLibrary(address sender, uint32 dstEid) view returns (address lib)',
   'function getReceiveLibrary(address receiver, uint32 srcEid) view returns (address lib, bool isDefault)',
-  'function getConfig(address oapp, address lib, uint32 eid, uint32 configType) view returns (bytes config)',
+  'function eid() view returns (uint32)',
+  'function isDefaultSendLibrary(address sender, uint32 dstEid) view returns (bool)',
+  'function receiveLibraryTimeout(address receiver, uint32 srcEid) view returns (address lib, uint256 expiry)',
+  'function getAppUlnConfig(address oapp, uint32 remoteEid) view returns ((uint64 confirmations, uint8 requiredDVNCount, uint8 optionalDVNCount, uint8 optionalDVNThreshold, address[] requiredDVNs, address[] optionalDVNs))',
+  'function executorConfigs(address oapp, uint32 eid) view returns (uint32 maxMessageSize, address executor)',
 ])
-const ulnTuple = parseAbiParameters(
-  '(uint64 confirmations, uint8 requiredDVNCount, uint8 optionalDVNCount, uint8 optionalDVNThreshold, address[] requiredDVNs, address[] optionalDVNs)',
-)
-const ULN_CONFIG_TYPE = 2
-const MISSING_SEND = toFunctionSelector('LZ_DefaultSendLibUnavailable()')
-const MISSING_RECEIVE = toFunctionSelector('LZ_DefaultReceiveLibUnavailable()')
-const NO_DVNS = toFunctionSelector('LZ_ULN_AtLeastOneDVN()')
 
 type Getter = (typeof getters)[number]['name']
-interface UlnPin {
-  confirmations: string
-  requiredDVNs: readonly Address[]
-  optionalDVNs: readonly Address[]
-  optionalDVNThreshold: number
-}
-
-type DirectionPin<T> =
-  | { status: 'library-missing' }
-  | { status: 'blocked' | 'uln-unconfigured'; library: T }
-  | { status: 'configured'; library: T; uln: UlnPin }
 
 function read<Name extends Getter>(
-  reader: PinReader,
+  reader: Pick<PinReader, 'call'>,
   address: Address,
   functionName: Name,
   args: ContractFunctionArgs<typeof getters, 'view', Name> & readonly unknown[],
@@ -78,34 +57,6 @@ function read<Name extends Getter>(
   })
 }
 
-function matchesRevert(error: unknown, selector: string): boolean {
-  const cause =
-    error instanceof BaseError &&
-    error.walk(
-      (value) =>
-        value instanceof RpcRequestError || value instanceof RawContractError,
-    )
-
-  if (!(cause instanceof RpcRequestError || cause instanceof RawContractError))
-    return false
-
-  // Tron uses JSON-RPC Internal Error (-32603) for eth_call reverts.
-  if (
-    cause instanceof RpcRequestError &&
-    ((cause.status !== undefined &&
-      (cause.status < 200 || cause.status >= 300)) ||
-      (cause.code !== 3 && cause.code !== -32000 && cause.code !== -32603))
-  ) {
-    return false
-  }
-
-  const { data } = cause
-  const payload =
-    data && typeof data === 'object' && 'data' in data ? data.data : data
-
-  return typeof payload === 'string' && payload.toLowerCase() === selector
-}
-
 function isOrderedDvnList(dvns: readonly Address[]): boolean {
   let previous: string = zeroAddress
 
@@ -118,164 +69,216 @@ function isOrderedDvnList(dvns: readonly Address[]): boolean {
   return true
 }
 
-function decodeUln(value: Hex, eid: number, library: Address): UlnPin {
-  const [config] = decodeAbiParameters(ulnTuple, value)
-  const {
-    confirmations,
-    requiredDVNCount,
-    optionalDVNCount,
-    optionalDVNThreshold,
-    requiredDVNs,
-    optionalDVNs,
-  } = config
-
-  if (
-    requiredDVNCount !== requiredDVNs.length ||
-    optionalDVNCount !== optionalDVNs.length ||
-    requiredDVNCount > 127 ||
-    optionalDVNCount > 127 ||
-    optionalDVNThreshold > optionalDVNCount ||
-    (optionalDVNThreshold === 0) !== (optionalDVNCount === 0) ||
-    (requiredDVNCount === 0 && optionalDVNThreshold === 0) ||
-    confirmations >= (1n << 64n) - 1n ||
-    !isOrderedDvnList(requiredDVNs) ||
-    !isOrderedDvnList(optionalDVNs) ||
-    encodeAbiParameters(ulnTuple, [config]) !== value.toLowerCase()
-  ) {
-    throw new Error(
-      `LayerZero library ${library} EID ${eid}: malformed ULN config`,
-    )
-  }
-
-  return {
-    confirmations: confirmations.toString(),
-    requiredDVNs,
-    optionalDVNs,
-    optionalDVNThreshold,
+export interface BornLockedLayerZeroInput {
+  endpoint: Address
+  recipient: Address
+  localEid: number
+  /** Exactly the constructor's domainConfig order. */
+  remoteEids: readonly number[]
+  blockNumber: bigint
+  lzConfig: {
+    sendLibrary: Address
+    receiveLibrary: Address
+    executor: Address
+    maxMessageSizes: readonly string[]
+    requiredDVNs: readonly Address[]
+    sendConfirmations: string
+    receiveConfirmations: readonly string[]
   }
 }
 
-export function layerZeroPins<T>(
-  reader: PinReader,
+/**
+ * Returns JSON-safe observed pins only if all stored config matches the reviewed
+ * constructor config. Calls must observe blockNumber, either via explicit block
+ * reads or a caller-owned same-block fence around a latest-only reader.
+ */
+export async function verifyBornLockedLayerZero(
+  reader: {
+    call(
+      address: Address,
+      data: Hex,
+      blockNumber: bigint,
+    ): Promise<Hex | undefined>
+  },
   {
     endpoint,
     recipient,
+    localEid,
     remoteEids,
-  }: {
-    endpoint: Address
-    recipient: Address
-    remoteEids: readonly number[]
-  },
-  pinExternal: (address: Address, what: string) => Promise<T>,
+    blockNumber,
+    lzConfig,
+  }: BornLockedLayerZeroInput,
 ) {
-  const pins = new Map<Address, Promise<T>>()
-  function pin(address: Address, what: string): Promise<T> {
-    const existing = pins.get(address)
-    if (existing) return existing
-
-    const pending = pinExternal(address, what)
-    pins.set(address, pending)
-
-    return pending
+  if (
+    remoteEids.length === 0 ||
+    new Set(remoteEids).size !== remoteEids.length ||
+    remoteEids.length !== lzConfig.maxMessageSizes.length ||
+    remoteEids.length !== lzConfig.receiveConfirmations.length
+  ) {
+    throw new Error(
+      'LayerZero release vectors must align with distinct remote EIDs',
+    )
   }
 
-  function direction(
+  const atBlock = {
+    call: (address: Address, data: Hex) =>
+      reader.call(address, data, blockNumber),
+  }
+  const actualEndpoint = await read(atBlock, recipient, 'ENDPOINT', [])
+  if (
+    actualEndpoint === zeroAddress ||
+    actualEndpoint.toLowerCase() !== endpoint.toLowerCase()
+  ) {
+    throw new Error(
+      `LayerZero prover endpoint: observed ${actualEndpoint}, release pins ${endpoint}`,
+    )
+  }
+
+  const [actualEid, delegate, blockedLibrary] = await Promise.all([
+    read(atBlock, endpoint, 'eid', []),
+    read(atBlock, endpoint, 'delegates', [recipient]),
+    read(atBlock, endpoint, 'blockedLibrary', []),
+  ])
+  if (actualEid !== localEid) {
+    throw new Error(
+      `LayerZero endpoint EID: observed ${actualEid}, expected ${localEid}`,
+    )
+  }
+  if (delegate.toLowerCase() !== recipient.toLowerCase()) {
+    throw new Error(
+      `LayerZero delegate: observed ${delegate}, expected self (${recipient})`,
+    )
+  }
+  if (blockedLibrary === zeroAddress) {
+    throw new Error('LayerZero endpoint: zero blocked library')
+  }
+
+  function checkUln(
     eid: number,
-    lib: Address,
-    blockedLibrary: Address,
-  ): Promise<DirectionPin<T>> {
-    if (lib === zeroAddress)
-      throw new Error(`LayerZero EID ${eid}: zero effective library`)
-
-    const libraryPin = pin(lib, `LayerZero EID ${eid} message library`)
-    if (lib === blockedLibrary) {
-      return libraryPin.then((library) => ({ status: 'blocked', library }))
-    }
-
-    const uln = read(reader, endpoint, 'getConfig', [
-      recipient,
-      lib,
-      eid,
-      ULN_CONFIG_TYPE,
-    ]).then(
-      (value) => decodeUln(value, eid, lib),
-      (error) => {
-        if (matchesRevert(error, NO_DVNS)) return null
-        throw error
-      },
-    )
-
-    return Promise.all([libraryPin, uln]).then(([library, config]) =>
-      config === null
-        ? { status: 'uln-unconfigured', library }
-        : { status: 'configured', library, uln: config },
-    )
-  }
-
-  function path(remoteEid: number, blockedLibrary: Address) {
-    const send = read(reader, endpoint, 'getSendLibrary', [
-      recipient,
-      remoteEid,
-    ]).then(
-      (library) => direction(remoteEid, library, blockedLibrary),
-      (error): DirectionPin<T> => {
-        if (matchesRevert(error, MISSING_SEND))
-          return { status: 'library-missing' }
-        throw error
-      },
-    )
-    const receive = read(reader, endpoint, 'getReceiveLibrary', [
-      recipient,
-      remoteEid,
-    ]).then(
-      ([library, isDefault]) =>
-        direction(remoteEid, library, blockedLibrary).then((observed) => ({
-          ...observed,
-          isDefault,
-        })),
-      (error): DirectionPin<T> & { isDefault: boolean } => {
-        if (matchesRevert(error, MISSING_RECEIVE)) {
-          return { status: 'library-missing', isDefault: true }
-        }
-        throw error
-      },
-    )
-
-    return Promise.all([send, receive]).then(([sendPin, receivePin]) => ({
-      remoteEid,
-      send: sendPin,
-      receive: receivePin,
-    }))
-  }
-
-  return read(reader, recipient, 'ENDPOINT', []).then((actual) => {
+    direction: 'send' | 'receive',
+    config: ContractFunctionReturnType<
+      typeof getters,
+      'view',
+      'getAppUlnConfig'
+    >,
+    expected: string,
+  ) {
+    const confirmations = config.confirmations.toString()
+    // Optional count zero inherits defaults; NIL (255) explicitly pins none.
     if (
-      actual === zeroAddress ||
-      actual.toLowerCase() !== endpoint.toLowerCase()
+      config.confirmations === 0n ||
+      config.confirmations === (1n << 64n) - 1n ||
+      confirmations !== expected ||
+      config.requiredDVNCount === 0 ||
+      config.requiredDVNCount > 127 ||
+      config.requiredDVNCount !== config.requiredDVNs.length ||
+      config.requiredDVNCount !== lzConfig.requiredDVNs.length ||
+      !isOrderedDvnList(config.requiredDVNs) ||
+      config.requiredDVNs.some(
+        (dvn, i) =>
+          dvn.toLowerCase() !== lzConfig.requiredDVNs[i].toLowerCase(),
+      ) ||
+      config.optionalDVNCount !== 255 ||
+      config.optionalDVNThreshold !== 0 ||
+      config.optionalDVNs.length !== 0
     ) {
       throw new Error(
-        `LayerZero prover endpoint: observed ${actual}, release pins ${endpoint}`,
+        `LayerZero EID ${eid} ${direction} ULN: stored config differs from the release pin`,
       )
     }
 
-    const paths = read(reader, actual, 'blockedLibrary', []).then(
-      (blockedLibrary) => {
-        if (blockedLibrary === zeroAddress)
-          throw new Error('LayerZero endpoint: zero blocked library')
+    return { ...config, confirmations }
+  }
 
-        return Promise.all(remoteEids.map((eid) => path(eid, blockedLibrary)))
-      },
-    )
+  async function checkPath(remoteEid: number, index: number) {
+    const args = [recipient, remoteEid] as const
+    const [
+      sendLibrary,
+      sendIsDefault,
+      [receiveLibrary, receiveIsDefault],
+      [graceLibrary, expiry],
+    ] = await Promise.all([
+      read(atBlock, endpoint, 'getSendLibrary', args),
+      read(atBlock, endpoint, 'isDefaultSendLibrary', args),
+      read(atBlock, endpoint, 'getReceiveLibrary', args),
+      read(atBlock, endpoint, 'receiveLibraryTimeout', args),
+    ])
+    if (
+      sendIsDefault ||
+      sendLibrary === zeroAddress ||
+      sendLibrary === blockedLibrary ||
+      sendLibrary.toLowerCase() !== lzConfig.sendLibrary.toLowerCase()
+    ) {
+      throw new Error(
+        `LayerZero EID ${remoteEid} send library: expected explicit ${lzConfig.sendLibrary}, observed ${sendLibrary} (default: ${sendIsDefault})`,
+      )
+    }
+    if (
+      receiveIsDefault ||
+      receiveLibrary === zeroAddress ||
+      receiveLibrary === blockedLibrary ||
+      receiveLibrary.toLowerCase() !== lzConfig.receiveLibrary.toLowerCase()
+    ) {
+      throw new Error(
+        `LayerZero EID ${remoteEid} receive library: expected explicit ${lzConfig.receiveLibrary}, observed ${receiveLibrary} (default: ${receiveIsDefault})`,
+      )
+    }
+    if (expiry !== 0n || graceLibrary !== zeroAddress) {
+      throw new Error(
+        `LayerZero EID ${remoteEid} receive grace: expected empty timeout, observed ${graceLibrary} at expiry ${expiry}`,
+      )
+    }
 
-    return Promise.all([
-      pin(actual, 'LayerZero endpoint'),
-      read(reader, actual, 'delegates', [recipient]),
-      paths,
-    ]).then(([endpointPin, delegate, observedPaths]) => ({
-      endpoint: endpointPin,
-      recipient,
-      delegate,
-      paths: observedPaths,
-    }))
-  })
+    const [storedSendUln, storedReceiveUln, [size, executor]] =
+      await Promise.all([
+        read(atBlock, sendLibrary, 'getAppUlnConfig', args),
+        read(atBlock, receiveLibrary, 'getAppUlnConfig', args),
+        read(atBlock, sendLibrary, 'executorConfigs', args),
+      ])
+    const maxMessageSize = size.toString()
+    if (
+      size === 0 ||
+      maxMessageSize !== lzConfig.maxMessageSizes[index] ||
+      executor === zeroAddress ||
+      executor.toLowerCase() !== lzConfig.executor.toLowerCase()
+    ) {
+      throw new Error(
+        `LayerZero EID ${remoteEid} executor: expected ${lzConfig.executor}/${lzConfig.maxMessageSizes[index]}, observed ${executor}/${maxMessageSize}`,
+      )
+    }
+
+    return {
+      remoteEid,
+      sendLibrary,
+      receiveLibrary,
+      sendUln: checkUln(
+        remoteEid,
+        'send',
+        storedSendUln,
+        lzConfig.sendConfirmations,
+      ),
+      receiveUln: checkUln(
+        remoteEid,
+        'receive',
+        storedReceiveUln,
+        lzConfig.receiveConfirmations[index],
+      ),
+      executor: { address: executor, maxMessageSize },
+    }
+  }
+
+  // Bound RPC fan-out to one pathway's reads at a time.
+  const paths = []
+  for (const [index, remoteEid] of remoteEids.entries()) {
+    paths.push(await checkPath(remoteEid, index))
+  }
+
+  return {
+    blockNumber: blockNumber.toString(),
+    endpoint: actualEndpoint,
+    recipient,
+    localEid: actualEid,
+    delegate,
+    paths,
+  }
 }

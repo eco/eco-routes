@@ -49,6 +49,8 @@ Download into a fresh directory: `gh release download "v${VERSION}" --repo eco/e
 
 Only a release whose deploy tag contains `scripts/deployer` can be deployed, because the deployer runs from that tag. The first deployable release must be cut after the pull request that adds the deployer (eco/eco-routes#495) merges. A release cut from the release pipeline alone (#493) has no deployer: its plan job fails at `yarn -s deployer check`, before any key is used. Do not work around this by running the deployer from another ref; cut a new release.
 
+For rollout preparation, follow [the release preflight](../routes-evm-release/SKILL.md#before-anything) before any publication: confirm all required topology inputs, Zero's LayerZero policy and both directions with Carlos Febres, then review the exact address impact from a successful Release dry run. Deploy only the resulting published assets. A PR preview with unresolved policy is not deployable evidence.
+
 ## 2. Review environment and keys without exposing them
 
 | Location                                                                        | Required                                                                                                      |
@@ -103,9 +105,9 @@ gh workflow run deploy.yml --repo eco/eco-routes --ref main \
 - `apply` processes chains in list order, one signed transaction per `Deploy`. A stopped chain does not stop the others. The job ends red if any chain stopped.
 - The deploy job uploads `deploy-v<version>-production-<run>-<attempt>` with `approved-plan.json`, the fresh `plan.json`, `record.json` and redacted logs as available.
 - After successful apply, verification and pin collection, the publish job attests `pins-production-<run>-<attempt>.json` and `record-production-<run>-<attempt>.json`. It attaches them to the companion `deploy/v<version>` prerelease, never to the checksummed `v<version>` release assets.
-- `pins` records actual LayerZero delegates and the primary send/receive libraries and DVNs for each released peer EID. `blocked`, `library-missing` and `uln-unconfigured` are observations, not proof the path works. When Hyperlane uses an aggregate ISM, evidence includes its threshold and ordered member tree for an empty message.
+- LayerZero evidence is published only when readback matches the released policy: self-delegation, explicit send and receive libraries, no receive-library grace, required DVNs, confirmations, executor and message caps on every selected prover path. Hyperlane aggregate ISM evidence includes the threshold and ordered member tree for an empty message.
 
-Before enabling lanes, configure and verify both directions. The release deployer starts as the LayerZero delegate, including on Tron. Revoke only after all intended paths have been verified and the operator explicitly authorizes it. Revocation is irreversible. Neither Deploy nor Verify configures or revokes paths.
+Each LayerZero prover locks its release policy at construction. Neither Deploy nor Verify can reconfigure it. Verify both directions before enabling a lane; correcting the policy requires a new release and address.
 
 After the run, report per chain: outcome, each transaction hash, each instance's status in a fresh plan, and each explorer's verification. Link the attested deployment evidence if published; distinguish the approved pre-apply plan from the post-deploy observation.
 

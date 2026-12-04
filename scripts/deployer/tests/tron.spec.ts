@@ -22,6 +22,7 @@ import {
   type Hex,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
+import { applyPlan } from '../apply'
 import { applyTron, planTron, type TronContext } from '../tron'
 import type {
   Artifact,
@@ -785,6 +786,59 @@ describe('applyTron', () => {
     expect(result.sends).toEqual([
       expect.objectContaining({ instance: 'PortalTron', status: 'failed' }),
     ])
+  })
+
+  it('writes a valid redacted record for a rejected Tron transaction', async () => {
+    const loaded = release()
+    const node = tronNode(loaded)
+    const secret = 'fixture-key-123456'
+    const recordFile = path.join(loaded.dir, 'record.json')
+    const chain = await planTron(contextOf(loaded, node, ['PortalTron']))
+    node.chain.broadcastAnswers.push({
+      code: 'CONTRACT_VALIDATE_ERROR',
+      message: stringToHex(
+        `provider refused "https://rpc.invalid/${secret}" key ${secret}`,
+      ).slice(2),
+    })
+    const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(node.fetch)
+
+    try {
+      await applyPlan(
+        {
+          schema: 1,
+          version: loaded.version,
+          environment: 'production',
+          manifestSha256: loaded.manifestSha256,
+          deployCommit: '',
+          chainsFile: { sha256: '', ref: '' },
+          deployer: DEPLOYER,
+          selection: { chains: [CHAIN_ID], contracts: ['PortalTron'] },
+          chains: { [CHAIN_ID]: { ...chain, hash: '0x00' } },
+          combinedHash: '0x00',
+          approvable: true,
+        },
+        {},
+        {
+          release: loaded,
+          settings: { [CHAIN_ID]: SETTINGS },
+          privateKey: KEY,
+          recordFile,
+          env: { ALCHEMY_API_KEY: secret },
+        },
+      )
+
+      expect(JSON.parse(fs.readFileSync(recordFile, 'utf8'))).toMatchObject([
+        {
+          outcome: 'stopped',
+          reason:
+            'the node rejected it: CONTRACT_VALIDATE_ERROR provider refused "<redacted-url>" key <redacted>',
+          sends: [{ instance: 'PortalTron', status: 'failed' }],
+        },
+      ])
+    } finally {
+      fetch.mockRestore()
+      fs.rmSync(recordFile, { force: true })
+    }
   })
 
   it.each([

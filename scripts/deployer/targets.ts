@@ -90,6 +90,7 @@ function argumentsOn(
     ...Object.fromEntries(
       (instance.deployArgs ?? []).map((input) => [input, `$${input}`]),
     ),
+    ...pinnedInputs(release.protocolPins, chain, name),
   }
 }
 
@@ -154,10 +155,7 @@ export function targetOf(
   const context = {
     addresses: addressesOn(release, chain),
     self: record.address,
-    inputs: {
-      ...settings.contracts[name],
-      ...pinnedInputs(release.protocolPins, chain, name),
-    },
+    inputs: settings.contracts[name],
     chainId: Number(chain),
   }
   const constructorArgs = encodeArgs(constructorInputs(abi), args, context)
