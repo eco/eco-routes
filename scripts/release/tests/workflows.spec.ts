@@ -55,6 +55,18 @@ describe('release workflow', () => {
     )
     expect(publish).toMatch(/\n    if: .*?!inputs\.dry_run/)
     expect(publish).toContain('\n    environment: release\n')
+    expect(release['Checkout the reviewed commit']).toContain(
+      'persist-credentials: false',
+    )
+    expect(release['Setup Foundry for pin recheck']).not.toContain('GH_TOKEN')
+    for (const step of [
+      'Recheck the publish ref',
+      'Create the maintenance branch',
+      'Tag the stamped source',
+      'Resume and publish the release',
+    ]) {
+      expect(release[step]).toContain('GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}')
+    }
     expect(publish).not.toMatch(/\b(?:yarn|npm|npx)\b/)
   })
 

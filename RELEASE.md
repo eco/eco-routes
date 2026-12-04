@@ -229,8 +229,9 @@ push, deploy or call chain RPC. Set `SVM_PROGRAM_IDS` to the absolute path of
 the original `program-ids.json` from the exact SVM release pinned by the
 candidate.
 
-Run this with Bash from the disposable checkout, with release tags already
-available locally:
+Run this with Bash from the disposable checkout. Fetch the repository's tags
+first. Set `FIRST_PIPELINE_PREVIEW=1` only if you have confirmed there is no
+published pipeline baseline and want the first-release placeholder preview.
 
 ```bash
 set -e
@@ -239,10 +240,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 if git rev-parse -q --verify "refs/tags/deploy/${last}" >/dev/null; then
-  git show "deploy/${last}:release/addresses.json" > "$tmp/previous.json"
+  git show "refs/tags/deploy/${last}:release/addresses.json" > "$tmp/previous.json"
+  test "$(jq -er .version "$tmp/previous.json")" = "${last#v}"
   deployer=$(jq -er .deployer "$tmp/previous.json")
   previous=(--previous "$tmp/previous.json")
-elif [ -z "$(git tag --list 'deploy/v*')" ]; then
+elif [ "${FIRST_PIPELINE_PREVIEW:-0}" = 1 ] && [ -z "$(git tag --list 'deploy/v*')" ]; then
   # First pipeline preview only: every instance is new.
   deployer=0x000000000000000000000000000000000000dEaD
   previous=()
