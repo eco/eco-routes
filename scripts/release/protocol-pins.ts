@@ -1,5 +1,12 @@
 import { isAddress, type Address, zeroAddress } from 'viem'
-import { argsOn, TRON_CHAIN_ID, type ReleaseConfig } from './config'
+import {
+  argsOn,
+  TRON_CHAIN_ID,
+  type Args,
+  type ArgValue,
+  type ReleaseConfig,
+} from './config'
+import { parseLayerZeroConfig, type LayerZeroPins } from './layerzero-policy'
 
 export const PROTOCOL_PINS = 'protocol-pins.json'
 
@@ -13,7 +20,7 @@ export interface ChainProtocolPins {
     usdc: Address
   }
   ccip?: { router: Address }
-  layerzero?: { endpoint: Address; delegate: Address }
+  layerzero?: LayerZeroPins
 }
 
 export type ProtocolPins = {
@@ -29,7 +36,7 @@ const INSTANCE_PINS: Record<
     group: PinGroup
     inputs?: readonly (readonly [
       string,
-      (pins: ChainProtocolPins) => Address | undefined,
+      (pins: ChainProtocolPins) => ArgValue | undefined,
     ])[]
   }
 > = {
@@ -51,9 +58,10 @@ const INSTANCE_PINS: Record<
     group: 'layerzero',
     inputs: [
       ['endpoint', (p) => p.layerzero?.endpoint],
-      ['delegate', (p) => p.layerzero?.delegate],
+      ['lzConfig', (p) => p.layerzero?.lzConfig],
     ],
   },
+  LayerZeroProverTron: { group: 'layerzero' },
 }
 
 export function pinGroup(instance: string): PinGroup | undefined {
@@ -65,7 +73,7 @@ export function pinnedInputs(
   pins: ProtocolPins,
   chain: string,
   instance: string,
-): Record<string, Address> {
+): Args {
   const inputs = INSTANCE_PINS[instance]?.inputs
   if (!inputs) return {}
 
@@ -155,16 +163,16 @@ export function resolveProtocolPins(
   raw: unknown,
   topology: Topology,
   tronMailbox: Address | undefined,
-  deployer?: Address,
+  layerZero: Record<string, LayerZeroPins>,
 ): ProtocolPins {
-  return parsePins(raw, topology, tronMailbox, deployer)
+  return parsePins(raw, topology, tronMailbox, layerZero)
 }
 
 function parsePins(
   raw: unknown,
   topology: Topology,
   tronMailbox?: Address,
-  deployer?: Address,
+  layerZero?: Record<string, LayerZeroPins>,
 ): ProtocolPins {
   const input = exactRecord(raw, ['schema', 'chains'], PROTOCOL_PINS)
 
@@ -183,7 +191,9 @@ function parsePins(
         }),
       )
       const keys = [...groups].filter(
-        (group) => group !== 'hyperlane' || !fixed,
+        (group) =>
+          (group !== 'hyperlane' || !fixed) &&
+          (group !== 'layerzero' || !layerZero),
       )
 
       return { chain, keys, fixed, groups }
@@ -260,11 +270,41 @@ function parsePins(
 
     if (groups.has('layerzero')) {
       const where = `${label}.layerzero`
-      const keys = deployer ? ['endpoint'] : ['endpoint', 'delegate']
-      const values = exactRecord(entry.layerzero, keys, where)
-      pins.layerzero = {
-        endpoint: pinAddress(values.endpoint, `${where}.endpoint`),
-        delegate: pinAddress(deployer ?? values.delegate, `${where}.delegate`),
+      if (layerZero) {
+        const fixed = layerZero[chain]
+        if (!fixed) throw new Error(`${where}: missing release policy`)
+        pins.layerzero = fixed
+      } else {
+        const values = exactRecord(
+          entry.layerzero,
+          ['eid', 'endpoint', 'lzConfig'],
+          where,
+        )
+        const { eid } = values
+        if (
+          typeof eid !== 'number' ||
+          !Number.isInteger(eid) ||
+          eid <= 0 ||
+          eid > 0xffffffff
+        ) {
+          throw new Error(`${where}.eid: expected a nonzero uint32`)
+        }
+        if (
+          typeof values.lzConfig !== 'object' ||
+          values.lzConfig === null ||
+          !('maxMessageSizes' in values.lzConfig) ||
+          !Array.isArray(values.lzConfig.maxMessageSizes)
+        ) {
+          throw new Error(`${where}.lzConfig: missing maxMessageSizes`)
+        }
+        pins.layerzero = {
+          eid,
+          endpoint: pinAddress(values.endpoint, `${where}.endpoint`),
+          lzConfig: parseLayerZeroConfig(
+            values.lzConfig,
+            values.lzConfig.maxMessageSizes.length,
+          ),
+        }
       }
     }
     chains[chain] = pins

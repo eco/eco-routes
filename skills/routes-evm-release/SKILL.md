@@ -41,6 +41,8 @@ Use the `Release` workflow. Do not build a parallel manual pipeline.
 3. Read `RELEASE.md` at that commit.
 4. Fetch tags: `git fetch --tags origin`. List `git tag --list 'v*' 'deploy/v*'`.
 5. Read the commits since the last `v` tag. semantic-release computes the version from them: `fix:` gives a patch, `feat:` a minor, `BREAKING CHANGE` a major. Do not choose the version by hand.
+6. Confirm all required inputs for `release/topology.json`. Keep Zero in the topology. If its `33002` row is missing from `release/layerzero-policy.json`, confirm EndpointV2, both libraries, executor, three required DVNs, source confirmations and message cap with Carlos Febres. Verify the reverse entries too: the other hosts use Zero's source confirmations to receive from Zero. Never substitute vendor defaults for the approved policy.
+7. Run the authorized Release dry run. Verify the exact candidate addresses, runtime hashes and topology against the baseline before publishing. A green PR Address Impact check may report that the address comparison is unavailable while Zero policy is pending. It is not a Release dry run; both Release modes reject missing or invalid required inputs.
 
 Each release has two tags:
 
@@ -196,7 +198,8 @@ Rules:
 - A number above 2^53, such as a CCIP chain selector, is written as a string. The build refuses it as a JSON number, which would be rounded.
 - An argument is part of the address as written: `"200000"` and `200000` are two different arguments.
 - `deployArgs` are not part of the address.
-- `release/protocol-pins.json` fixes the bridge endpoints and native aliases at release time without changing the address derivation. For an existing chain and address, changing a committed constructor pin requires a salt raise. Retiring a target does not erase its commitment.
+- `release/protocol-pins.json` fixes the external bridge addresses and native aliases. `release/layerzero-policy.json` fixes the born-locked EndpointV2 and path policy: libraries, executor, three required DVNs, confirmations and message caps. Missing policy for any released path blocks the build. The prover is its own delegate at construction; there is no later configuration step.
+- For an existing chain and address, changing a committed constructor pin requires a salt raise. Retiring a target does not erase its commitment. The Tron LayerZero native CREATE2 calculation commits the full policy in its init code; EVM uses the shared CREATE3 identity.
 - The workflow uses the public repository variable `DEPLOYER_ADDRESS`. Changing it moves every address. Only deployment uses the private key, and its signer must match the manifest.
 - `release/salts.json` lists every instance in `release/instances.json` with its number, including those at 0. It lists no other instance.
 - Raising a number gives that instance a new address on every chain in the next release.

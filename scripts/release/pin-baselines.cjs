@@ -1,6 +1,7 @@
 const { readFileSync } = require("node:fs")
 const { join } = require("node:path")
 const { setTimeout: delay } = require("node:timers/promises")
+const { isDeepStrictEqual } = require("node:util")
 
 // Alchemy network slugs from deployments/chains.json at fbad4e3.
 const NETWORKS = {
@@ -81,6 +82,61 @@ function record(value, label) {
   return value
 }
 
+const UINT32_MAX = (1n << 32n) - 1n
+const UINT64_MAX = (1n << 64n) - 1n
+const isUint = (value, max) =>
+  typeof value === "string" &&
+  value.length <= 20 &&
+  /^(?:0|[1-9]\d*)$/.test(value) &&
+  BigInt(value) <= max
+
+// Commitments use canonical ABI JSON. Wiring may use mixed-case addresses.
+function pinValue(arg, value, wiring = false) {
+  const isAddress = (address) =>
+    isHex(address, ADDRESS) && (wiring || address === address.toLowerCase())
+  if (arg !== "lzConfig")
+    return isAddress(value) ? value.toLowerCase() : undefined
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined
+
+  const {
+    sendLibrary,
+    receiveLibrary,
+    executor,
+    maxMessageSizes,
+    requiredDVNs,
+    sendConfirmations,
+    receiveConfirmations,
+  } = value
+  if (
+    Object.keys(value).length !== 7 ||
+    !isAddress(sendLibrary) ||
+    !isAddress(receiveLibrary) ||
+    !isAddress(executor) ||
+    !Array.isArray(maxMessageSizes) ||
+    !maxMessageSizes.every((size) => isUint(size, UINT32_MAX)) ||
+    !Array.isArray(requiredDVNs) ||
+    !requiredDVNs.every(isAddress) ||
+    !isUint(sendConfirmations, UINT64_MAX) ||
+    !Array.isArray(receiveConfirmations) ||
+    !receiveConfirmations.every((confirmations) =>
+      isUint(confirmations, UINT64_MAX),
+    )
+  )
+    return undefined
+  if (!wiring) return value
+
+  return {
+    sendLibrary: sendLibrary.toLowerCase(),
+    receiveLibrary: receiveLibrary.toLowerCase(),
+    executor: executor.toLowerCase(),
+    maxMessageSizes,
+    requiredDVNs: requiredDVNs.map((address) => address.toLowerCase()),
+    sendConfirmations,
+    receiveConfirmations,
+  }
+}
+
 function ledger(file, label, legacy = false) {
   const commitments = record(file, label).pinCommitments
   if (legacy && commitments === undefined) return {}
@@ -94,10 +150,12 @@ function ledger(file, label, legacy = false) {
     )) {
       if (!isHex(address, ADDRESS) || address !== address.toLowerCase())
         throw new Error(`${label} has an invalid address key on chain ${chain}`)
-      const values = Object.values(record(pins, `${label} ${chain} ${address}`))
+      const entries = Object.entries(
+        record(pins, `${label} ${chain} ${address}`),
+      )
       if (
-        !values.length ||
-        values.some((pin) => !isHex(pin, ADDRESS) || pin !== pin.toLowerCase())
+        !entries.length ||
+        entries.some(([arg, pin]) => pinValue(arg, pin) === undefined)
       )
         throw new Error(
           `${label} has invalid constructor pins for ${chain} ${address}`,
@@ -113,11 +171,7 @@ async function checkPinBaselines(wiring, candidate, previous, rpc) {
   for (const [chain, rows] of Object.entries(prior)) {
     for (const [address, inputs] of Object.entries(rows)) {
       const next = current[chain]?.[address]
-      if (
-        !next ||
-        Object.keys(inputs).length !== Object.keys(next).length ||
-        Object.entries(inputs).some(([arg, value]) => next[arg] !== value)
-      ) {
+      if (!isDeepStrictEqual(inputs, next)) {
         throw new Error(
           `${chain} ${address}: does not preserve previous commitment`,
         )
@@ -151,8 +205,7 @@ async function checkPinBaselines(wiring, candidate, previous, rpc) {
       if (!pins) continue
       const constructor = record(args, `${label} constructor`)
       for (const [arg, pin] of Object.entries(pins)) {
-        const value = constructor[arg]
-        if (!isHex(value, ADDRESS) || value.toLowerCase() !== pin)
+        if (!isDeepStrictEqual(pinValue(arg, constructor[arg], true), pin))
           throw new Error(
             `${label}: constructor pin ${arg} does not match wiring`,
           )
@@ -220,7 +273,7 @@ async function main(directory, previousPath) {
   )
 }
 
-module.exports = { alchemyRpc, checkPinBaselines }
+module.exports = { alchemyRpc, checkPinBaselines, pinValue }
 
 if (require.main === module) {
   main(process.argv[2], process.argv[3]).catch((error) => {

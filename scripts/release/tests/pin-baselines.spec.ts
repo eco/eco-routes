@@ -120,6 +120,65 @@ it('rejects prior commitment drift and disagreement with current wiring before R
   expect(read).not.toHaveBeenCalled()
 })
 
+it('matches LayerZero tuples by field and preserves array order and prior values', async () => {
+  const lzConfig = {
+    sendLibrary: address,
+    receiveLibrary: endpoint,
+    executor: other,
+    maxMessageSizes: ['10000', '392'],
+    requiredDVNs: [endpoint],
+    sendConfirmations: '19',
+    receiveConfirmations: ['20', '21'],
+  }
+  const commitment = (tuple: unknown) => ({
+    pinCommitments: { '1': { [address]: { endpoint, lzConfig: tuple } } },
+  })
+  const withTuple = (tuple: unknown) => {
+    const candidate = wiring()
+    Object.assign(candidate.chains['1'].contracts.LayerZeroProver.constructor, {
+      lzConfig: tuple,
+    })
+    return candidate
+  }
+  const { sendLibrary, ...rest } = lzConfig
+  const reordered = { ...rest, sendLibrary }
+  const read = rpc(runtime)
+  await checkPinBaselines(
+    withTuple({
+      ...rest,
+      sendLibrary: `0x${sendLibrary.slice(2).toUpperCase()}`,
+    }),
+    commitment(lzConfig),
+    commitment(reordered),
+    read,
+  )
+
+  const changed = { ...lzConfig, maxMessageSizes: ['10000', '393'] }
+  await expect(
+    checkPinBaselines(
+      withTuple(changed),
+      commitment(changed),
+      commitment(lzConfig),
+      read,
+    ),
+  ).rejects.toThrow('previous commitment')
+  await expect(
+    checkPinBaselines(
+      withTuple({ ...lzConfig, receiveConfirmations: ['21', '20'] }),
+      commitment(lzConfig),
+      {},
+      read,
+    ),
+  ).rejects.toThrow('constructor pin lzConfig does not match wiring')
+  const invalid = { ...lzConfig, executor: 'https://host/secret-fixture' }
+  await expect(
+    checkPinBaselines(withTuple(lzConfig), commitment(invalid), {}, read),
+  ).rejects.toThrow(
+    /^Candidate addresses.json has invalid constructor pins for 1 0x[a-f0-9]{40}$/,
+  )
+  expect(read).not.toHaveBeenCalled()
+})
+
 it('rejects dropping a retired commitment from a publication candidate', async () => {
   const previous = {
     pinCommitments: { '10': { [other]: { endpoint } } },

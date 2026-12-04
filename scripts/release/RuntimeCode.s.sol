@@ -32,6 +32,15 @@ contract ReleaseTransmitter {
 }
 
 contract ReleaseEndpoint {
+    struct SetConfigParam {
+        uint32 eid;
+        uint32 configType;
+        bytes config;
+    }
+
+    function setSendLibrary(address, uint32, address) external {}
+    function setReceiveLibrary(address, uint32, address, uint256) external {}
+    function setConfig(address, address, SetConfigParam[] calldata) external {}
     function setDelegate(address) external {}
 }
 

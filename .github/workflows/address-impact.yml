@@ -56,15 +56,13 @@ jobs:
         run: |
           last=$(git tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname | head -1)
           if ! git rev-parse -q --verify "refs/tags/deploy/${last}" > /dev/null; then
-            # Nothing to compare with yet. Build anyway, with a deployer that is nobody's,
-            # so that a configuration the build refuses fails here and not in a release.
-            yarn release:build --version 0.0.0 --commit "$(git rev-parse HEAD)" \
-              --deployer 0x000000000000000000000000000000000000dEaD > /dev/null
-            echo "No release has fixed addresses yet: every instance of the next release is new. The release builds." >> "$GITHUB_STEP_SUMMARY"
+            echo "No prior pipeline release: a complete first candidate would make every instance new." >> "$GITHUB_STEP_SUMMARY"
+            yarn release:build --address-impact --version 0.0.0 --commit "$(git rev-parse HEAD)" \
+              --deployer 0x000000000000000000000000000000000000dEaD --summary "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git show "deploy/${last}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
           echo "What a release from this pull request would move since ${last}. Versions and moved addresses are placeholders." >> "$GITHUB_STEP_SUMMARY"
-          yarn release:build --version 0.0.0 --commit "$(git rev-parse HEAD)" \
+          yarn release:build --address-impact --version 0.0.0 --commit "$(git rev-parse HEAD)" \
             --deployer "$(jq -r .deployer "$RUNNER_TEMP/previous-addresses.json")" \
             --previous "$RUNNER_TEMP/previous-addresses.json" --summary "$GITHUB_STEP_SUMMARY"

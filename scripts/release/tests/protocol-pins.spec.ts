@@ -1,3 +1,4 @@
+import type { LayerZeroPins } from '../layerzero-policy'
 import {
   parseProtocolPins,
   pinnedInputs,
@@ -14,8 +15,20 @@ const cctp = {
 }
 const portal = { nativeErc20: '0x0000000000000000000000000000000000000000' }
 const ccip = { router: address }
-const delegate = '0x2222222222222222222222222222222222222222'
-const layerzero = { endpoint: address, delegate }
+const lzConfig: LayerZeroPins['lzConfig'] = {
+  sendLibrary: address,
+  receiveLibrary: address,
+  executor: address,
+  maxMessageSizes: ['392'],
+  requiredDVNs: [
+    address,
+    '0x2222222222222222222222222222222222222222',
+    '0x3333333333333333333333333333333333333333',
+  ],
+  sendConfirmations: '18',
+  receiveConfirmations: ['32'],
+}
+const layerzero: LayerZeroPins = { eid: 30101, endpoint: address, lzConfig }
 const topology = {
   '1': {
     instances: ['HyperProver', 'CCTPProver', 'CCIPProver', 'LayerZeroProver'],
@@ -38,37 +51,42 @@ it('pins only protocols hosted by the release topology', () => {
   })
 })
 
-it('derives the Tron mailbox and LayerZero delegate without duplicate inputs', () => {
-  const { '728126428': tron, ...source } = chains
+it('derives the Tron mailbox and pins the resolved LayerZero policy without duplicate inputs', () => {
+  const {
+    '728126428': tron,
+    '1': { layerzero: lz, ...eth },
+    ...source
+  } = chains
   const mailbox = tron.hyperlane.mailbox
-  const raw = {
-    ...source,
-    '1': { ...source['1'], layerzero: { endpoint: address } },
-  }
+  const raw = { ...source, '1': eth }
+  const policy = { '1': lz }
   const resolved = resolveProtocolPins(
     { schema: 1, chains: raw },
     topology,
     mailbox,
-    delegate,
+    policy,
   )
   expect(resolved).toEqual({ schema: 1, chains })
-  expect(pinnedInputs(resolved, '1', 'LayerZeroProver')).toEqual(layerzero)
+  expect(pinnedInputs(resolved, '1', 'LayerZeroProver')).toEqual({
+    endpoint: address,
+    lzConfig,
+  })
   expect(() =>
     resolveProtocolPins(
       { schema: 1, chains: { ...raw, '728126428': tron } },
       topology,
       mailbox,
-      delegate,
+      policy,
     ),
   ).toThrow(/unexpected.*728126428/)
   expect(() =>
     resolveProtocolPins(
-      { schema: 1, chains: source },
+      { schema: 1, chains: { ...raw, '1': chains['1'] } },
       topology,
       mailbox,
-      delegate,
+      policy,
     ),
-  ).toThrow(/layerzero.*unexpected.*delegate/)
+  ).toThrow(/1.*unexpected.*layerzero/)
 })
 
 it('canonicalizes checksummed addresses to lowercase', () => {

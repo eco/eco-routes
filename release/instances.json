@@ -78,7 +78,7 @@
           ]
         }
       },
-      "deployArgs": ["endpoint", "delegate"]
+      "deployArgs": ["endpoint", "lzConfig"]
     },
     "PolymerProver": {
       "contract": "contracts/prover/PolymerProver.sol:PolymerProver",
@@ -133,8 +133,6 @@
       "tvm": true,
       "args": {
         "portal": "@PortalTron",
-        "endpoint": "0x0af59750d5db5460e5d89e268c474d5f7407c061",
-        "delegate": "$deployer",
         "provers": ["@LayerZeroProver", "@svm:layerzero_prover"],
         "minGasLimit": 200000,
         "domainConfig": [

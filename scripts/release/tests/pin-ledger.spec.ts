@@ -44,3 +44,58 @@ it('requires published commitments to match the active released inputs', () => {
     ),
   ).toThrow('release pins changed')
 })
+
+it('preserves a retired LayerZero tuple and requires a new address for a pathway change', () => {
+  const targets = { '1': { LayerZeroProver: A } } as const
+  const lzConfig = {
+    sendLibrary: B,
+    receiveLibrary: OLD_MAILBOX,
+    executor: NEW_MAILBOX,
+    maxMessageSizes: ['10000', '392'],
+    requiredDVNs: [B, OLD_MAILBOX, NEW_MAILBOX],
+    sendConfirmations: '19',
+    receiveConfirmations: ['20', '21'],
+  } satisfies NonNullable<
+    ProtocolPins['chains'][string]['layerzero']
+  >['lzConfig']
+  const config = (tuple: typeof lzConfig) =>
+    ({
+      schema: 1,
+      chains: {
+        '1': { layerzero: { eid: 30101, endpoint: B, lzConfig: tuple } },
+      },
+    }) satisfies ProtocolPins
+  const published = { '1': { [A]: { lzConfig, endpoint: B } } }
+  const first = pinCommitments(undefined, targets, config(lzConfig))
+  const retired = pinCommitments(first, {}, { schema: 1, chains: {} })
+  expect(retired).toEqual(published)
+  verifyPinCommitments(published, targets, config({ ...lzConfig }))
+
+  const changed = config({ ...lzConfig, maxMessageSizes: ['10000', '393'] })
+  expect(() => pinCommitments(retired, targets, changed)).toThrow(
+    'raise its salt',
+  )
+  expect(
+    pinCommitments(retired, { '1': { LayerZeroProver: B } }, changed),
+  ).toEqual({
+    '1': {
+      ...published['1'],
+      [B]: { endpoint: B, lzConfig: changed.chains['1'].layerzero.lzConfig },
+    },
+  })
+
+  expect(() =>
+    verifyPinCommitments(
+      {
+        '1': {
+          [A]: {
+            endpoint: B,
+            lzConfig: { ...lzConfig, sendConfirmations: '019' },
+          },
+        },
+      },
+      targets,
+      config(lzConfig),
+    ),
+  ).toThrow('Invalid release pin commitment')
+})

@@ -11,7 +11,7 @@ import {
   slice,
   type Hex,
 } from 'viem'
-import { buildRelease, verifyDist } from '../build'
+import { buildRelease, main, verifyDist } from '../build'
 import { entriesOf, type ReleaseConfig, type SaltsConfig } from '../config'
 import type { AddressesFile } from '../derive'
 import type { ProtocolPins } from '../protocol-pins'
@@ -356,7 +356,7 @@ describe('buildRelease', () => {
     )
   })
 
-  it('derives pinned bridge runtime hashes offline and records the release deployer as LayerZero delegate', () => {
+  it('derives pinned bridge runtime hashes offline and binds the born-locked LayerZero tuple', () => {
     const root = checkout()
     const transmitter = '0x4444444444444444444444444444444444444444'
     const endpoint = '0x5555555555555555555555555555555555555555'
@@ -392,13 +392,19 @@ describe('buildRelease', () => {
               Domain[] memory domainConfig) { ROUTER = router; }`,
       },
       LayerZeroProver: {
-        deployArgs: ['endpoint', 'delegate'],
-        args: { domainConfig: domains },
+        deployArgs: ['endpoint', 'lzConfig'],
+        args: { domainConfig: { $withoutOwnChain: domains } },
         source: `address public immutable ENDPOINT;
-            constructor(address endpoint, address delegate, bytes32[] memory provers,
-              Domain[] memory domainConfig) {
+            struct LayerZeroConfig {
+              address sendLibrary; address receiveLibrary; address executor;
+              uint32[] maxMessageSizes; address[] requiredDVNs;
+              uint64 sendConfirmations; uint64[] receiveConfirmations;
+            }
+            constructor(address endpoint, bytes32[] memory provers,
+              Domain[] memory domainConfig, LayerZeroConfig memory lzConfig) {
               ENDPOINT = endpoint;
-              IEndpoint(endpoint).setDelegate(delegate);
+              IEndpoint(endpoint).setSendLibrary(address(this), uint32(domainConfig[0].domain), lzConfig.sendLibrary);
+              IEndpoint(endpoint).setDelegate(address(this));
             }`,
       },
     }
@@ -416,7 +422,10 @@ describe('buildRelease', () => {
           `// SPDX-License-Identifier: MIT
             pragma solidity ^0.8.26;
             interface ITransmitter { function localDomain() external view returns (uint32); }
-            interface IEndpoint { function setDelegate(address delegate) external; }
+            interface IEndpoint {
+              function setSendLibrary(address app, uint32 eid, address lib) external;
+              function setDelegate(address delegate) external;
+            }
             contract ${name} {
               struct Domain { uint64 domain; uint64 chainId; }
               ${body}
@@ -441,15 +450,7 @@ describe('buildRelease', () => {
         }
       },
     )
-    type SourcePins = {
-      chains: Record<
-        string,
-        Omit<ProtocolPins['chains'][string], 'layerzero'> & {
-          layerzero?: { endpoint: Hex }
-        }
-      >
-    }
-    updateFixture<SourcePins>(root, 'protocol-pins', ({ chains }) => {
+    updateFixture<ProtocolPins>(root, 'protocol-pins', ({ chains }) => {
       for (const chain of ['1', '10']) {
         chains[chain].cctp = {
           messageTransmitter: transmitter,
@@ -458,9 +459,30 @@ describe('buildRelease', () => {
           usdc: transmitter,
         }
         chains[chain].ccip = { router }
-        chains[chain].layerzero = { endpoint }
       }
     })
+    const policy = {
+      schema: 1,
+      maxMessageSize: 10_000,
+      chains: Object.fromEntries(
+        domains.map(({ domain, chainId }) => [
+          chainId,
+          {
+            eid: domain,
+            confirmations: chainId,
+            endpoint,
+            sendLibrary: router,
+            receiveLibrary: router,
+            executor: router,
+            requiredDVNs: [transmitter, endpoint, router],
+          },
+        ]),
+      ),
+    }
+    fs.writeFileSync(
+      path.join(root, 'release', 'layerzero-policy.json'),
+      JSON.stringify(policy),
+    )
 
     build(root, '1.0.0')
     const assets = dist(root)
@@ -493,7 +515,11 @@ describe('buildRelease', () => {
     const layerzero = chains['1'].contracts.LayerZeroProver
     expect(layerzero.constructor).toMatchObject({
       endpoint,
-      delegate: DEPLOYER,
+      lzConfig: {
+        maxMessageSizes: ['10000'],
+        sendConfirmations: '1',
+        receiveConfirmations: ['10'],
+      },
     })
     expect(layerzero.runtimeCodeHash).toBe(
       runtime('LayerZeroProver', [endpoint]),
@@ -501,8 +527,8 @@ describe('buildRelease', () => {
 
     const dir = path.join(root, 'dist')
     const pins: ProtocolPins = JSON.parse(assets['protocol-pins.json'])
-    pins.chains['1'].layerzero = { endpoint, delegate: router }
-    layerzero.constructor.delegate = router
+    pins.chains['1'].layerzero!.lzConfig.receiveConfirmations[0] = '32'
+    layerzero.constructor.lzConfig.receiveConfirmations[0] = '32'
     fs.writeFileSync(
       path.join(dir, 'protocol-pins.json'),
       JSON.stringify(pins, null, 2) + '\n',
@@ -512,9 +538,61 @@ describe('buildRelease', () => {
       JSON.stringify(wiring, null, 2) + '\n',
     )
     rewriteChecksums(dir)
-    expect(() => verifyDist(dir, 'e')).toThrow(
-      'chain 1 LayerZero delegate is not the release deployer',
-    )
+    expect(() => verifyDist(dir, 'e')).toThrow('release pins changed')
+  })
+
+  it('only lets the address preview defer the missing Zero policy', () => {
+    const root = checkout()
+    const write = (name: string, value: unknown) =>
+      fs.writeFileSync(
+        path.join(root, 'release', `${name}.json`),
+        JSON.stringify(value),
+      )
+    write('instances', {
+      schema: 1,
+      production: {
+        LayerZeroProver: {
+          contract: 'contracts/LayerZeroProver.sol:LayerZeroProver',
+          args: {
+            provers: ['@self'],
+            domainConfig: [{ domain: 33002, chainId: 33002 }],
+          },
+          deployArgs: ['endpoint', 'lzConfig'],
+        },
+      },
+    })
+    write('salts', { schema: 1, production: { LayerZeroProver: { salt: 0 } } })
+    write('topology', {
+      '33002': { name: 'Zero', instances: ['LayerZeroProver'] },
+    })
+    write('layerzero-policy', { schema: 1, maxMessageSize: 10_000, chains: {} })
+    const argv = [
+      'node',
+      'build.ts',
+      '--version',
+      '0.0.0',
+      '--commit',
+      COMMIT,
+      '--deployer',
+      DEPLOYER,
+    ]
+    const cwd = jest.spyOn(process, 'cwd').mockReturnValue(root)
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {})
+
+    try {
+      expect(() => main(argv)).toThrow(/33002 LayerZero local policy/)
+      expect(() => main([...argv, '--address-impact'])).not.toThrow()
+      expect(log).toHaveBeenCalledWith(
+        expect.stringMatching(/address impact unavailable.*33002/i),
+      )
+      expect(fs.existsSync(path.join(root, 'dist'))).toBe(false)
+      expect(fs.existsSync(path.join(root, 'release', 'addresses.json'))).toBe(
+        false,
+      )
+    } finally {
+      cwd.mockRestore()
+      log.mockRestore()
+    }
   })
 
   it('moves only a salted HyperProver and its dependent aggregators', () => {

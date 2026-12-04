@@ -4,7 +4,6 @@
     "1": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
       "ccip": { "router": "0x80226fc0ee2b096224eeac085bb9a8cba1146f7d" },
-      "layerzero": { "endpoint": "0x1a44076050125825900e736c501f859c50fe728c" },
       "hyperlane": { "mailbox": "0xc005dc82818d67af737725bd4bf75435d065d239" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -15,7 +14,6 @@
     },
     "10": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x1a44076050125825900e736c501f859c50fe728c" },
       "hyperlane": { "mailbox": "0xd4c1905bb1d26bc93dac913e13cacc278cdcc80d" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -25,12 +23,10 @@
       }
     },
     "56": {
-      "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x1a44076050125825900e736c501f859c50fe728c" }
+      "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" }
     },
     "130": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b" },
       "hyperlane": { "mailbox": "0x3a464f746d23ab22155710f44db16dca53e0775e" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -41,7 +37,6 @@
     },
     "137": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000001010" },
-      "layerzero": { "endpoint": "0x1a44076050125825900e736c501f859c50fe728c" },
       "hyperlane": { "mailbox": "0x5d934f4e2f797775e53561bb72aca21ba36b96bb" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -52,7 +47,6 @@
     },
     "143": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b" },
       "hyperlane": { "mailbox": "0x3a464f746d23ab22155710f44db16dca53e0775e" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -63,7 +57,6 @@
     },
     "146": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
         "tokenMessenger": "0x28b5a0e9c621a5badaa536219b3a228c8168cf5d",
@@ -73,7 +66,6 @@
     },
     "480": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b" },
       "hyperlane": { "mailbox": "0x2f2afae1139ce54fefc03593fee8ab2adf4a85a7" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -84,7 +76,6 @@
     },
     "999": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x3a73033c0b1407574c76bdbac67f126f6b4a9aa9" },
       "hyperlane": { "mailbox": "0x3a464f746d23ab22155710f44db16dca53e0775e" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -98,12 +89,10 @@
       "ccip": { "router": "0x46527571d5d1b68ee7eb60b18a32e6c60dceaf99" }
     },
     "4663": {
-      "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b" }
+      "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" }
     },
     "5042": {
       "portal": { "nativeErc20": "0x3600000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b" },
       "hyperlane": { "mailbox": "0x7f50c5776722630a0024fae05fde8b47571d7b39" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -115,7 +104,6 @@
     "8453": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
       "ccip": { "router": "0x881e3a65b4d4a04dd529061dd0071cf975f58bcd" },
-      "layerzero": { "endpoint": "0x1a44076050125825900e736c501f859c50fe728c" },
       "hyperlane": { "mailbox": "0xea87ae93fa0019a82a727bfd3ebd1cfca8f64f1d" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -126,7 +114,6 @@
     },
     "9745": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x6f475642a6e85809b1c36fa62763669b1b48dd5b" },
       "hyperlane": { "mailbox": "0x3a464f746d23ab22155710f44db16dca53e0775e" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -136,12 +123,10 @@
       }
     },
     "33002": {
-      "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0xc8cb2dfb4e970e66cc1566703cdcd25a3e7cb9c0" }
+      "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" }
     },
     "42161": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0x1a44076050125825900e736c501f859c50fe728c" },
       "hyperlane": { "mailbox": "0x979ca5202784112f4738403dbec5d0f3b9daabb9" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
@@ -151,12 +136,10 @@
       }
     },
     "42220": {
-      "portal": { "nativeErc20": "0x471ece3750da237f93b8e339c536989b8978a438" },
-      "layerzero": { "endpoint": "0x1a44076050125825900e736c501f859c50fe728c" }
+      "portal": { "nativeErc20": "0x471ece3750da237f93b8e339c536989b8978a438" }
     },
     "57073": {
       "portal": { "nativeErc20": "0x0000000000000000000000000000000000000000" },
-      "layerzero": { "endpoint": "0xca29f3a6f966cb2fc0de625f8f325c0c46dbe958" },
       "cctp": {
         "messageTransmitter": "0x81d40f21f12a8f0e3252bccb954d722d4c464b64",
         "tokenMessenger": "0x28b5a0e9c621a5badaa536219b3a228c8168cf5d",

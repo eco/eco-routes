@@ -18,6 +18,7 @@ import { createHash } from 'crypto'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import { isDeepStrictEqual } from 'node:util'
 import { parseArgs } from 'util'
 import {
   concat,
@@ -57,6 +58,13 @@ import {
   type AddressesFile,
   type ContractBuild,
 } from './derive'
+import {
+  LAYERZERO_POLICY,
+  layerZeroTargets,
+  MissingLayerZeroPolicyError,
+  parseLayerZeroConfig,
+  resolveLayerZeroPolicy,
+} from './layerzero-policy'
 import { pinCommitments, verifyPinCommitments } from './pin-ledger'
 import {
   fixedTronMailbox,
@@ -317,7 +325,8 @@ interface CodeSlot {
   chain: string
   name: string
   args: Args
-  inputs: Record<string, Address>
+  transmitter: Address
+  endpoint: Address
 }
 
 interface CodeRun {
@@ -339,7 +348,7 @@ function constructorPlan(
   pins: ProtocolPins,
   chain: string,
   name: string,
-): Pick<CodeSlot, 'args' | 'inputs'> {
+): Args {
   const args = argsOn(instance, chain)
   const inputs = pinnedInputs(pins, chain, name)
 
@@ -348,8 +357,9 @@ function constructorPlan(
     if (
       written !== undefined &&
       written !== `$${key}` &&
-      (typeof written !== 'string' ||
-        written.toLowerCase() !== pin.toLowerCase())
+      (typeof written === 'string' && typeof pin === 'string'
+        ? written.toLowerCase() !== pin.toLowerCase()
+        : !isDeepStrictEqual(written, pin))
     ) {
       throw new Error(
         `${name} on chain ${chain}: ${key} disagrees with its release pin`,
@@ -359,7 +369,46 @@ function constructorPlan(
 
   for (const key of instance.deployArgs ?? []) args[key] = `$${key}`
 
-  return { args, inputs }
+  return { ...args, ...inputs }
+}
+
+/** Tron CREATE2 commits the complete native init code. EVM CREATE3 retains the shared identity. */
+function bindLayerZero(
+  config: ReleaseConfig,
+  topology: Topology,
+  pins: ProtocolPins,
+): ReleaseConfig {
+  for (const [chain, { eid, remotes }] of Object.entries(
+    layerZeroTargets(config, topology),
+  )) {
+    const policy = pins.chains[chain]?.layerzero
+    if (!policy || (eid !== undefined && policy.eid !== eid)) {
+      throw new Error(
+        `${PROTOCOL_PINS}: missing or mismatched LayerZero policy on ${chain}`,
+      )
+    }
+
+    parseLayerZeroConfig(policy.lzConfig, remotes.length)
+  }
+
+  const instance = config.production.LayerZeroProverTron
+  const policy = pins.chains[TRON_CHAIN_ID]?.layerzero
+  if (!instance || !policy) return config
+
+  return {
+    ...config,
+    production: {
+      ...config.production,
+      LayerZeroProverTron: {
+        ...instance,
+        args: {
+          ...instance.args,
+          endpoint: policy.endpoint,
+          lzConfig: policy.lzConfig,
+        },
+      },
+    },
+  }
 }
 
 /** Every instance's address on one chain, as `@Name` resolves there */
@@ -434,7 +483,7 @@ function wireChain(
       const instance = config.production[name]
       const { address, codeVersion } = recordOn(addresses, name, chain)
       const runtimeCodeHash = executed.runtimeCodeHashes[chain]?.[name]
-      const { args, inputs } = constructorPlan(instance, pins, chain, name)
+      const args = constructorPlan(instance, pins, chain, name)
       const constructor = resolveArgs(
         constructorInputs(abis[instance.contract]),
         args,
@@ -442,9 +491,7 @@ function wireChain(
           addresses: onChain,
           self: address,
           chainId: Number(chain),
-          inputs: instance.tvm
-            ? { ...inputs, deployer: addresses.deployer }
-            : inputs,
+          ...(instance.tvm && { inputs: { deployer: addresses.deployer } }),
         },
       )
 
@@ -517,12 +564,26 @@ function fixedCode(
       const instance = config.production[name]
       if (instance.tvm) return []
 
-      const { args, inputs } = constructorPlan(instance, pins, chain, name)
+      const args = constructorPlan(instance, pins, chain, name)
+      const protocol = pins.chains[chain]
+      const group = pinGroup(name)
 
-      return deployInputs(args).every((key) =>
-        Object.prototype.hasOwnProperty.call(inputs, key),
-      )
-        ? [{ chain, name, args, inputs }]
+      return deployInputs(args).length === 0
+        ? [
+            {
+              chain,
+              name,
+              args,
+              transmitter:
+                group === 'cctp'
+                  ? protocol.cctp!.messageTransmitter
+                  : zeroAddress,
+              endpoint:
+                group === 'layerzero'
+                  ? protocol.layerzero!.endpoint
+                  : zeroAddress,
+            },
+          ]
         : []
     }),
   )
@@ -711,7 +772,7 @@ function instanceRun(
   artifacts: Record<string, Artifact>,
   slot: CodeSlot,
 ): CodeRun {
-  const { chain, name, args, inputs } = slot
+  const { chain, name, args, transmitter, endpoint } = slot
   const instance = config.production[name]
   const record = recordOn(addresses, name, chain)
   const { abi, bytecode } = artifacts[instance.contract]
@@ -721,7 +782,6 @@ function instanceRun(
       addresses: addressesOn(config, addresses, chain),
       self: record.address,
       chainId: Number(chain),
-      inputs,
     }),
   ])
 
@@ -738,7 +798,6 @@ function instanceRun(
   const salt = guardedSalt(addresses.deployer, record.salt)
   const create3 = record.kind === 'create3'
   const group = pinGroup(name)
-  const transmitter = group === 'cctp' ? inputs.transmitter : zeroAddress
 
   return {
     slot,
@@ -752,7 +811,7 @@ function instanceRun(
     ),
     transmitter,
     localDomain: group === 'cctp' ? cctpLocalDomain(chain, args) : 0,
-    endpoint: group === 'layerzero' ? inputs.endpoint : zeroAddress,
+    endpoint,
     children: isEvmPortal(instance)
       ? PORTAL_CREATIONS.map((creation) =>
           getContractAddress({
@@ -1119,7 +1178,7 @@ function verifyDistWithRuntime(
   listed(manifest.assets, [CHECKSUMS, MANIFEST])
 
   const addresses: AddressesFile = JSON.parse(read('addresses.json'))
-  const { config, svm } = resolveSvm(
+  const { config: svmConfig, svm } = resolveSvm(
     JSON.parse(read('instances.json')),
     (version) => {
       if (manifest.svm?.version !== version) {
@@ -1134,17 +1193,7 @@ function verifyDistWithRuntime(
       )
     },
   )
-  if (svm && read(RESOLVED_INSTANCES) !== json(config)) {
-    throw new Error(
-      `${RESOLVED_INSTANCES} does not match the Solana peer inputs`,
-    )
-  }
-  if (
-    JSON.stringify(manifest.factories) !== JSON.stringify(factories(config))
-  ) {
-    throw new Error(`${MANIFEST} does not list the release's factories`)
-  }
-  const names = Object.values(config.production).map(({ contract }) =>
+  const names = Object.values(svmConfig.production).map(({ contract }) =>
     contractName(contract),
   )
   const missing = [
@@ -1153,7 +1202,7 @@ function verifyDistWithRuntime(
       `${name}.artifact.json`,
       `${name}.standard-json-input.json`,
     ]),
-    ...(config.interfaces ?? []).map(
+    ...(svmConfig.interfaces ?? []).map(
       (contract) => `${contractName(contract)}.abi.json`,
     ),
     'salts.json',
@@ -1165,6 +1214,30 @@ function verifyDistWithRuntime(
   if (missing.length > 0) {
     throw new Error(`The release lacks ${missing.join(', ')}`)
   }
+  const topology = readTopology(read(TOPOLOGY), svmConfig)
+  assertTopology(read('instances.json'), topology)
+  const publishedPins = read(PROTOCOL_PINS)
+  const pins = parseProtocolPins(JSON.parse(publishedPins), topology)
+
+  if (publishedPins !== json(pins)) {
+    throw new Error(`${PROTOCOL_PINS} is not canonical`)
+  }
+
+  const config = bindLayerZero(svmConfig, topology, pins)
+  if (
+    (svm || config !== svmConfig) &&
+    read(RESOLVED_INSTANCES) !== json(config)
+  ) {
+    throw new Error(
+      `${RESOLVED_INSTANCES} does not match the release pins and Solana peer inputs`,
+    )
+  }
+  if (
+    JSON.stringify(manifest.factories) !== JSON.stringify(factories(config))
+  ) {
+    throw new Error(`${MANIFEST} does not list the release's factories`)
+  }
+
   for (const field of ['version', 'previousVersion', 'deployer'] as const) {
     if (manifest[field] !== addresses[field]) {
       throw new Error(`${MANIFEST} and addresses.json disagree on ${field}`)
@@ -1219,26 +1292,11 @@ function verifyDistWithRuntime(
     )
   }
 
-  const topology = readTopology(read(TOPOLOGY), config)
-  assertTopology(read('instances.json'), topology)
-  const publishedPins = read(PROTOCOL_PINS)
-  const pins = parseProtocolPins(JSON.parse(publishedPins), topology)
-  if (publishedPins !== json(pins)) {
-    throw new Error(`${PROTOCOL_PINS} is not canonical`)
-  }
   if (
     pins.chains[TRON_CHAIN_ID]?.hyperlane?.mailbox !==
     fixedTronMailbox(topology, config, addresses.deployer)
   ) {
     throw new Error(`${PROTOCOL_PINS} disagrees with HyperProverTron mailbox`)
-  }
-  const deployer = addresses.deployer.toLowerCase()
-  for (const [chain, { layerzero }] of Object.entries(pins.chains)) {
-    if (layerzero && layerzero.delegate !== deployer) {
-      throw new Error(
-        `${PROTOCOL_PINS}: chain ${chain} LayerZero delegate is not the release deployer`,
-      )
-    }
   }
 
   const service = serviceAddresses(topology, addresses)
@@ -1301,7 +1359,7 @@ export function buildRelease(options: BuildOptions): string {
   const instancesFile = fs.readFileSync(inRoot('release', 'instances.json'))
   const saltsFile = fs.readFileSync(inRoot('release', 'salts.json'))
   const topologyFile = fs.readFileSync(inRoot('release', TOPOLOGY))
-  const { config, svm } = resolveSvm(
+  const { config: svmConfig, svm } = resolveSvm(
     JSON.parse(instancesFile.toString()),
     (svmVersion) => {
       const bytes = options.svmProgramIds ?? downloadProgramIds(svmVersion)
@@ -1316,16 +1374,27 @@ export function buildRelease(options: BuildOptions): string {
   if (!SEMVER_REGEX.test(version)) {
     throw new Error(`${version} is not a valid x.y.z version`)
   }
-  validateConfig(config, salts)
-  const topology = readTopology(topologyFile.toString(), config)
-  assertTopology(instancesFile.toString(), topology)
+  const topology = readTopology(topologyFile.toString(), svmConfig)
   assertDeployer(options.deployer)
+  validateConfig(svmConfig, salts)
+  assertTopology(instancesFile.toString(), topology)
+  const targets = layerZeroTargets(svmConfig, topology)
+  const layerZero =
+    Object.keys(targets).length === 0
+      ? {}
+      : resolveLayerZeroPolicy(
+          JSON.parse(
+            fs.readFileSync(inRoot('release', LAYERZERO_POLICY), 'utf8'),
+          ),
+          targets,
+        )
   const pins = resolveProtocolPins(
     JSON.parse(fs.readFileSync(inRoot('release', PROTOCOL_PINS), 'utf8')),
     topology,
-    fixedTronMailbox(topology, config, options.deployer),
-    options.deployer,
+    fixedTronMailbox(topology, svmConfig, options.deployer),
+    layerZero,
   )
+  const config = bindLayerZero(svmConfig, topology, pins)
 
   const released = Array.from(
     new Set(Object.values(config.production).map(({ contract }) => contract)),
@@ -1431,7 +1500,7 @@ export function buildRelease(options: BuildOptions): string {
         executed,
       ),
     ),
-    ...(svm && {
+    ...((svm || config !== svmConfig) && {
       [RESOLVED_INSTANCES]: json(config),
     }),
   }
@@ -1578,6 +1647,7 @@ export function main(argv: string[]): void {
       'svm-program-ids': { type: 'string' },
       'svm-sha256': { type: 'string' },
       'svm-evidence-dir': { type: 'string' },
+      'address-impact': { type: 'boolean' },
     },
   })
   if (!values.version || !values.commit || !values.deployer) {
@@ -1585,7 +1655,13 @@ export function main(argv: string[]): void {
       'Usage: yarn release:build --version <x.y.z> --commit <sha> --deployer <address> [--previous <addresses.json>] [--summary <file>] [--svm-program-ids <original SVM program-ids.json>] [--svm-sha256 <hash>] [--svm-evidence-dir <directory>]',
     )
   }
-  const summary = buildRelease({
+
+  const preview = values['address-impact'] === true
+  if (preview && values.version !== PLACEHOLDER_VERSION) {
+    throw new Error('--address-impact requires version 0.0.0')
+  }
+
+  const options: BuildOptions = {
     rootDir: process.cwd(),
     version: values.version,
     commit: values.commit,
@@ -1598,9 +1674,27 @@ export function main(argv: string[]): void {
       : undefined,
     svmSha256: values['svm-sha256'],
     svmEvidenceDir: values['svm-evidence-dir'],
-  })
+  }
+
+  const summary = preview ? formatAddressImpact(options) : buildRelease(options)
   if (values.summary) fs.appendFileSync(values.summary, summary)
   console.log(summary)
+}
+
+function formatAddressImpact(options: BuildOptions): string {
+  try {
+    return buildRelease(options)
+  } catch (error) {
+    if (
+      !(error instanceof MissingLayerZeroPolicyError) ||
+      error.chains.size !== 1 ||
+      !error.chains.has('33002')
+    ) {
+      throw error
+    }
+
+    return `Topology checked. Address impact unavailable: LayerZero policy for Zero (33002) is pending.\n\n${error.message}\n`
+  }
 }
 
 if (require.main === module) {

@@ -13,6 +13,15 @@ to land; this workflow does not change the live deployment configuration.
 
 ## How to release
 
+Before the first release, confirm all required inputs for the selected topology.
+Zero stays in the topology, but its LayerZero policy row (chain/EID `33002`)
+is not yet approved. Confirm the local endpoint, libraries, executor, three
+required DVNs, source confirmations and message cap with Carlos Febres.
+Check both directions: the other hosts use Zero's source confirmations for
+incoming Zero messages. The Release dry run and publication both reject
+missing or invalid policy. A PR Address Impact summary that says the address
+comparison is unavailable is not a successful release dry run.
+
 1. Open **Actions → Release → Run workflow**. Select `main` for a new release
    line, or use the branch that [owns patches for this line](#patching-an-earlier-line).
    Leave `dry_run` ticked. It uses `ALCHEMY_API_KEY` for read-only Solana RPC,
@@ -221,21 +230,28 @@ a separate repair rather than a write during the upgrade.
 ### `release/protocol-pins.json`
 
 Pin the EVM Portal native-token alias, Hyperlane Mailbox, Circle CCTP
-addresses, CCIP Router and LayerZero EndpointV2 on the chains hosting each
-instance. Zero is allowed for the Portal alias only. The build derives the
-LayerZero delegate from the release deployer and Tron's Mailbox from
-`HyperProverTron` constructor arguments. Do not duplicate those values.
+addresses and CCIP Router on the chains hosting each instance.
+Zero is allowed for the Portal alias only. The build takes Tron's Mailbox
+from `HyperProverTron` constructor arguments.
 
-The pins do not change address derivation. `addresses.json` retains
-constructor pin commitments keyed by chain and address across releases,
+### `release/layerzero-policy.json`
+
+Pin each host's EndpointV2, explicit send and receive libraries, executor,
+three required DVNs, and source confirmations. The released domain tables
+set the order of per-peer confirmations and message caps. The Solana peer
+address still comes from the pinned SVM release, not this policy.
+The build requires a reviewed policy for every released host and peer.
+
+Each LayerZero prover sets itself as delegate at construction and locks the
+path configuration. There is no post-deployment configuration or delegate
+revocation step. Confirm the full policy before release and verify both
+directions before enabling a lane.
+
+`addresses.json` retains constructor pin commitments by chain and address,
 including retired targets. A pin cannot change at the same address, even
-when a chain is re-added. Raise that instance's salt for an intentional
-rotation.
-
-The release deployer is the LayerZero delegate. Configure and verify both
-directions of every intended path before revoking its authority.
-`revokeDelegation()` is irreversible; do not call it as part of release or
-deployment.
+when a chain is re-added. Raise that instance's salt for intentional
+rotation. The EVM instance retains CREATE3; the Tron instance's native
+CREATE2 address commits the complete constructor tuple.
 
 ### One chain only
 
@@ -250,19 +266,19 @@ to its chain's Portal; a salt raise moves it where the release lists it.
 
 ## What gets published
 
-| Asset                                           | Content                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-manifest.json`                         | Version, released commit, deploy tag, toolchain, compiler settings, deployer, factories, SVM version and peer provenance, asset hashes                                                                                                                                                                                                                                                                                                                                                         |
-| `addresses.json`                                | Instance addresses, salts, code versions, derivation inputs, exceptions, and historical per-chain pin commitments                                                                                                                                                                                                                                                                                                                                                                              |
-| `service-addresses.json`                        | Version and address by chain ID and instance name, restricted to the released topology                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `protocol-pins.json`                            | Portal aliases, Hyperlane mailboxes, Circle CCTP V2 addresses, CCIP routers, and LayerZero endpoints and delegates                                                                                                                                                                                                                                                                                                                                                                             |
-| `wiring.json`                                   | Addresses, versions, constructor arguments, expected EVM runtime hashes, Portal child hashes and the vault address formula. It shows release-owned pins as concrete constructor values, including remote SVM peers used by the EVM/Tron provers. The build replays constructors offline at the derived addresses. It models CCTP's release-domain and LayerZero's delegate call; this proves expected bytecode, not live third-party state. Tron runtime hashes are observed after deployment. |
-| `<Contract>.artifact.json`                      | ABI, creation and runtime bytecode, immutable references, storage layout                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `<Contract>.abi.json`                           | ABI alone. Also published for the interfaces listed in `release/instances.json`                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `<Contract>.standard-json-input.json`           | The compiler input an explorer needs to verify the contract. The build compiles it with solc alone and requires the released bytes                                                                                                                                                                                                                                                                                                                                                             |
-| `instances.json`, `salts.json`, `topology.json` | The three release inputs as published                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `resolved-instances.json`                       | Released constructor config with all `@svm` references replaced by 32-byte peer values                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `SHA256SUMS`                                    | The hash of every other asset                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Asset                                           | Content                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release-manifest.json`                         | Version, released commit, deploy tag, toolchain, compiler settings, deployer, factories, SVM version and peer provenance, asset hashes                                                                                                                                                                                                               |
+| `addresses.json`                                | Instance addresses, salts, code versions, derivation inputs, exceptions, and historical per-chain pin commitments                                                                                                                                                                                                                                    |
+| `service-addresses.json`                        | Version and address by chain ID and instance name, restricted to the released topology                                                                                                                                                                                                                                                               |
+| `protocol-pins.json`                            | Portal aliases, Hyperlane mailboxes, Circle CCTP V2 addresses, CCIP routers, and resolved LayerZero endpoints, EIDs and constructor policies                                                                                                                                                                                                         |
+| `wiring.json`                                   | Addresses, versions, constructor arguments, expected EVM runtime hashes, Portal child hashes and the vault address formula. Includes only the remote SVM peers used by EVM and Tron. Offline replay derives expected EVM bytecode without proving live bridge state. Tron runtime hashes and locked pathway readbacks are recorded after deployment. |
+| `<Contract>.artifact.json`                      | ABI, creation and runtime bytecode, immutable references, storage layout                                                                                                                                                                                                                                                                             |
+| `<Contract>.abi.json`                           | ABI alone. Also published for the interfaces listed in `release/instances.json`                                                                                                                                                                                                                                                                      |
+| `<Contract>.standard-json-input.json`           | The compiler input an explorer needs to verify the contract. The build compiles it with solc alone and requires the released bytes                                                                                                                                                                                                                   |
+| `instances.json`, `salts.json`, `topology.json` | The three release inputs as published                                                                                                                                                                                                                                                                                                                |
+| `resolved-instances.json`                       | Released constructor config with all `@svm` references replaced by 32-byte peer values                                                                                                                                                                                                                                                               |
+| `SHA256SUMS`                                    | The hash of every other asset                                                                                                                                                                                                                                                                                                                        |
 
 Only the contracts named in `release/instances.json` are published.
 

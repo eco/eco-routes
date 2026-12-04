@@ -1,44 +1,42 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { Address } from 'viem'
+import type { Args } from './config'
 import { pinnedInputs, type ProtocolPins } from './protocol-pins'
 
-export type PinCommitments = Record<
-  string,
-  Record<string, Record<string, Address>>
->
+export type PinCommitments = Record<string, Record<string, Args>>
 
 type Targets = Record<string, Record<string, Address>>
+
+const {
+  pinValue,
+}: {
+  pinValue: (arg: string, value: unknown) => unknown
+} = require('./pin-baselines.cjs')
 
 const ADDRESS = /^0x[0-9a-f]{40}$/
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-
-function samePins(
-  before: Record<string, Address>,
-  current: Record<string, Address>,
-): boolean {
-  const entries = Object.entries(current)
-
-  return (
-    Object.keys(before).length === entries.length &&
-    entries.every(([name, value]) => before[name] === value)
-  )
-}
 
 export function readPinCommitments(value: unknown): PinCommitments {
   if (!isRecord(value)) throw new Error('Invalid release pin commitments')
 
   for (const [chain, rows] of Object.entries(value)) {
     if (!/^[1-9]\d*$/.test(chain) || !isRecord(rows)) {
-      throw new Error(`Invalid release pin commitments for chain ${chain}`)
+      throw new Error('Invalid release pin commitment chain')
     }
 
     for (const [address, inputs] of Object.entries(rows)) {
+      if (!ADDRESS.test(address)) {
+        throw new Error(
+          `Invalid release pin commitment address on chain ${chain}`,
+        )
+      }
+
       if (
-        !ADDRESS.test(address) ||
         !isRecord(inputs) ||
         Object.keys(inputs).length === 0 ||
-        Object.values(inputs).some(
-          (input) => typeof input !== 'string' || !ADDRESS.test(input),
+        Object.entries(inputs).some(
+          ([arg, input]) => pinValue(arg, input) === undefined,
         )
       ) {
         throw new Error(`Invalid release pin commitment: ${chain} ${address}`)
@@ -67,7 +65,7 @@ export function pinCommitments(
 
         const key = address.toLowerCase()
         const last = known[key]
-        if (last && !samePins(last, inputs)) {
+        if (last && !isDeepStrictEqual(last, inputs)) {
           throw new Error(
             `${name} on chain ${chain}: release pins changed at ${address}; raise its salt to move the address`,
           )
