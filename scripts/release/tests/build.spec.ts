@@ -585,7 +585,8 @@ describe('buildRelease', () => {
       return root
     }
 
-    /** The four Eco programs every SVM release has, each a valid key, and the HyperProver at `address` */
+    /** Unused Solana program IDs must not leak into EVM/Tron wiring. */
+    const originalPeer = 'Eco8nUaVtNw3pXDVn8dtyjE5fhe47D4RQ6pykQ3Q5n6o'
     const core = {
       portal: { address: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
       intent_chainer: {
@@ -598,7 +599,7 @@ describe('buildRelease', () => {
     }
     const programIds = (address: string, programs: object = core): Buffer =>
       Buffer.from(JSON.stringify({ ...programs, hyper_prover: { address } }))
-    const original = programIds('Eco8nUaVtNw3pXDVn8dtyjE5fhe47D4RQ6pykQ3Q5n6o')
+    const original = programIds(originalPeer)
     const sender =
       '0x4f65633ed6e413e5c931d342e0f43bb55d060b3d415f0127712c574ded9d07b4'
 
@@ -608,20 +609,6 @@ describe('buildRelease', () => {
     expect(() =>
       build(prepare('3.4.0'), '1.0.0', undefined, programIds('bad-key')),
     ).toThrow('hyper_prover.address')
-    const withoutPortal = Object.fromEntries(
-      Object.entries(core).filter(([program]) => program !== 'portal'),
-    )
-    expect(() =>
-      build(
-        prepare('3.4.0'),
-        '1.0.0',
-        undefined,
-        programIds(
-          'Eco8nUaVtNw3pXDVn8dtyjE5fhe47D4RQ6pykQ3Q5n6o',
-          withoutPortal,
-        ),
-      ),
-    ).toThrow('svm-program-ids.json lacks portal')
 
     const root = prepare('3.4.0')
     const before = build(root, '1.0.0', undefined, original).addresses
@@ -629,6 +616,14 @@ describe('buildRelease', () => {
     const { production } = JSON.parse(fromDist['resolved-instances.json'])
     expect(production.HyperProver.args.provers[1]).toBe(sender)
     expect(production.HyperProverTron.args.provers[1]).toBe(sender)
+    const wiring = JSON.parse(fromDist['wiring.json'])
+    expect(wiring.solana).toBeUndefined()
+    expect(
+      wiring.chains['1'].contracts.HyperProver.constructor.provers[1],
+    ).toBe(sender)
+    expect(
+      wiring.chains[tron].contracts.HyperProverTron.constructor.provers[1],
+    ).toBe(sender)
     expect(JSON.parse(fromDist['release-manifest.json']).svm).toMatchObject({
       version: '3.4.0',
       programIdsSha256: createHash('sha256').update(original).digest('hex'),
@@ -646,7 +641,7 @@ describe('buildRelease', () => {
       prepare('3.5.0'),
       '1.0.1',
       before,
-      original,
+      programIds(originalPeer, {}),
     ).addresses
     expect(addressesOf(samePeers)).toEqual(addressesOf(before))
 

@@ -59,7 +59,6 @@ import {
 import { topologyProblems, validateConfig } from './rules'
 import {
   downloadProgramIds,
-  readProgramId,
   RESOLVED_INSTANCES,
   resolveSvm,
   SVM_PROGRAM_IDS,
@@ -328,9 +327,8 @@ function addressesOn(
  * What each chain's released contracts are wired to, for integrators who pin
  * them: every constructor argument as the deployment passes it, with each
  * reference resolved to the address on that chain. A `$name` value is a
- * deployment input, such as a bridge endpoint. Also what the Portal creates,
- * the runtime code hash of every contract the release fixes completely, and
- * the pinned Solana program IDs.
+ * deployment input, such as a bridge endpoint. Also what the Portal creates
+ * and the runtime code hash of every contract the release fixes completely.
  */
 function wiring(
   config: ReleaseConfig,
@@ -338,7 +336,6 @@ function wiring(
   addresses: AddressesFile,
   abis: Record<string, Abi>,
   executed: Executed,
-  programIds?: Buffer,
 ) {
   return {
     schema: 1,
@@ -362,7 +359,6 @@ function wiring(
     ...(executed.vaultProxyCreationCode && {
       vaultProxyCreationCode: executed.vaultProxyCreationCode,
     }),
-    ...(programIds && { solana: { programs: solanaPrograms(programIds) } }),
   }
 }
 
@@ -450,39 +446,6 @@ function portalCreations(portal: Address, executed: Executed, chain: string) {
       ),
     },
   }
-}
-
-/** The Eco programs every SVM release deploys; readiness checks the bridge provers */
-const SOLANA_CORE_PROGRAMS = [
-  'portal',
-  'intent_chainer',
-  'local_prover',
-  'aggregator_prover',
-]
-
-/** The pinned SVM release's program IDs by program, each checked to be a public key */
-function solanaPrograms(programIds: Buffer): Record<string, string> {
-  // Object() so a null or scalar document reports the programs it lacks
-  const programs: Record<string, { address?: unknown }> = Object(
-    JSON.parse(programIds.toString('utf8')),
-  )
-  const missing = SOLANA_CORE_PROGRAMS.filter(
-    (program) => !(program in programs),
-  )
-
-  if (missing.length > 0) {
-    throw new Error(`${SVM_PROGRAM_IDS} lacks ${missing.join(', ')}`)
-  }
-
-  return Object.fromEntries(
-    Object.keys(programs).map((program) => {
-      if (!/^[a-z][a-z0-9_]*$/.test(program)) {
-        throw new Error(`${SVM_PROGRAM_IDS}: invalid program name ${program}`)
-      }
-
-      return [program, readProgramId(programs, program).toBase58()]
-    }),
-  )
 }
 
 /**
@@ -1141,10 +1104,7 @@ export function verifyDist(outDir: string, prefix?: string): void {
   const executed = executedOf(JSON.parse(published))
   assertExecuted(fixedCode(config, topology, addresses, pins), executed)
 
-  if (
-    published !==
-    json(wiring(config, topology, addresses, abis, executed, svm?.programIds))
-  ) {
+  if (published !== json(wiring(config, topology, addresses, abis, executed))) {
     throw new Error(`${WIRING} does not follow from the other release assets`)
   }
   if (
@@ -1301,7 +1261,6 @@ export function buildRelease(options: BuildOptions): string {
           released.map((contract) => [contract, artifacts[contract].abi]),
         ),
         executed,
-        svm?.programIds,
       ),
     ),
     ...(svm && {
