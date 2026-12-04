@@ -1,0 +1,230 @@
+const { readFileSync } = require("node:fs")
+const { join } = require("node:path")
+const { setTimeout: delay } = require("node:timers/promises")
+
+// Alchemy network slugs from deployments/chains.json at fbad4e3.
+const NETWORKS = {
+  1: "eth-mainnet",
+  10: "opt-mainnet",
+  56: "bnb-mainnet",
+  130: "unichain-mainnet",
+  137: "polygon-mainnet",
+  143: "monad-mainnet",
+  146: "sonic-mainnet",
+  480: "worldchain-mainnet",
+  999: "hyperliquid-mainnet",
+  2020: "ronin-mainnet",
+  4663: "robinhood-mainnet",
+  5042: "arc-mainnet",
+  8453: "base-mainnet",
+  9745: "plasma-mainnet",
+  33002: "zerointerop-mainnet",
+  42161: "arb-mainnet",
+  42220: "celo-mainnet",
+  57073: "ink-mainnet",
+}
+const TRON = "728126428"
+const EMPTY_CODE_HASH =
+  "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+const ADDRESS = /^0x[0-9a-f]{40}$/i
+const HASH = /^0x[0-9a-f]{64}$/i
+const QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]*)$/i
+const isHex = (value, pattern) =>
+  typeof value === "string" && pattern.test(value)
+
+function alchemyRpc(apiKey, request = globalThis.fetch) {
+  return async (chain, method, params) => {
+    if (!Object.hasOwn(NETWORKS, chain))
+      throw new Error(`No Alchemy EVM network configured for chain ${chain}`)
+    if (!apiKey?.trim())
+      throw new Error("ALCHEMY_API_KEY is required for pin baseline checks")
+    const url = `https://${NETWORKS[chain]}.g.alchemy.com/v2/${encodeURIComponent(apiKey)}`
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+    const label = `Alchemy RPC ${chain} ${method}`
+
+    for (let attempt = 0; ; attempt++) {
+      const response = await request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      }).catch(() => {
+        // Transport errors can contain the credential-bearing URL.
+        throw new Error(`${label} request failed`)
+      })
+      if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+        await response.body?.cancel().catch(() => {})
+        await delay(250 * 2 ** attempt)
+        continue
+      }
+      if (!response.ok) throw new Error(`${label} HTTP ${response.status}`)
+      const payload = await response.json().catch(() => {
+        throw new Error(`${label} returned invalid JSON`)
+      })
+      if (
+        payload?.jsonrpc !== "2.0" ||
+        payload.id !== 1 ||
+        Object.hasOwn(payload, "error") ||
+        !Object.hasOwn(payload, "result")
+      ) {
+        throw new Error(`${label} did not return a result`)
+      }
+      return payload.result
+    }
+  }
+}
+
+function record(value, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error(`${label} must be an object`)
+  return value
+}
+
+function ledger(file, label, legacy = false) {
+  const commitments = record(file, label).pinCommitments
+  if (legacy && commitments === undefined) return {}
+  const byChain = record(commitments, `${label} pinCommitments`)
+
+  for (const [chain, addresses] of Object.entries(byChain)) {
+    if (!/^[1-9]\d*$/.test(chain))
+      throw new Error(`${label} has an invalid chain ID`)
+    for (const [address, pins] of Object.entries(
+      record(addresses, `${label} chain ${chain}`),
+    )) {
+      if (!isHex(address, ADDRESS) || address !== address.toLowerCase())
+        throw new Error(`${label} has an invalid address key on chain ${chain}`)
+      const values = Object.values(record(pins, `${label} ${chain} ${address}`))
+      if (
+        !values.length ||
+        values.some((pin) => !isHex(pin, ADDRESS) || pin !== pin.toLowerCase())
+      )
+        throw new Error(
+          `${label} has invalid constructor pins for ${chain} ${address}`,
+        )
+    }
+  }
+  return byChain
+}
+
+async function checkPinBaselines(wiring, candidate, previous, rpc) {
+  const current = ledger(candidate, "Candidate addresses.json")
+  const prior = ledger(previous, "Previous addresses.json", true)
+  for (const [chain, rows] of Object.entries(prior)) {
+    for (const [address, inputs] of Object.entries(rows)) {
+      const next = current[chain]?.[address]
+      if (
+        !next ||
+        Object.keys(inputs).length !== Object.keys(next).length ||
+        Object.entries(inputs).some(([arg, value]) => next[arg] !== value)
+      ) {
+        throw new Error(
+          `${chain} ${address}: does not preserve previous commitment`,
+        )
+      }
+    }
+  }
+
+  const chains = record(record(wiring, "Wiring").chains, "Wiring chains")
+
+  for (const [chain, details] of Object.entries(chains)) {
+    if (chain === TRON) continue
+    if (!/^[1-9]\d*$/.test(chain))
+      throw new Error("Wiring has an invalid chain ID")
+    const contracts = record(
+      record(details, `Wiring chain ${chain}`).contracts,
+      `Contracts on ${chain}`,
+    )
+    let block
+
+    for (const [name, contract] of Object.entries(contracts)) {
+      const label = `${chain} ${name}`
+      const {
+        address,
+        runtimeCodeHash,
+        constructor: args,
+      } = record(contract, label)
+      if (!isHex(address, ADDRESS)) throw new Error(`${label}: invalid address`)
+      const target = address.toLowerCase()
+      const pins = current[chain]?.[target]
+      const baseline = prior[chain]?.[target]
+      if (!pins) continue
+      const constructor = record(args, `${label} constructor`)
+      for (const [arg, pin] of Object.entries(pins)) {
+        const value = constructor[arg]
+        if (!isHex(value, ADDRESS) || value.toLowerCase() !== pin)
+          throw new Error(
+            `${label}: constructor pin ${arg} does not match wiring`,
+          )
+      }
+      if (baseline) continue
+      if (runtimeCodeHash !== undefined && !isHex(runtimeCodeHash, HASH))
+        throw new Error(`${label}: invalid runtimeCodeHash`)
+
+      if (block === undefined) {
+        block = await rpc(chain, "eth_blockNumber", [])
+        if (!isHex(block, QUANTITY))
+          throw new Error(`${chain}: invalid RPC block number`)
+      }
+      const proof = await rpc(chain, "eth_getProof", [target, [], block])
+      if (
+        !isHex(proof?.address, ADDRESS) ||
+        proof.address.toLowerCase() !== target ||
+        !isHex(proof.codeHash, HASH)
+      ) {
+        throw new Error(
+          `${label}: invalid account proof result at block ${block}`,
+        )
+      }
+      const codeHash = proof.codeHash.toLowerCase()
+      if (codeHash === EMPTY_CODE_HASH) continue
+      if (runtimeCodeHash === undefined)
+        throw new Error(`${label}: missing runtimeCodeHash`)
+      if (codeHash !== runtimeCodeHash.toLowerCase())
+        throw new Error(
+          `${label}: live runtime hash does not match wiring at block ${block}`,
+        )
+    }
+  }
+}
+
+function loadJson(path, label) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"))
+  } catch {
+    throw new Error(`Cannot read ${label} as JSON`)
+  }
+}
+
+async function main(directory, previousPath) {
+  if (!directory)
+    throw new Error(
+      "Usage: node scripts/release/pin-baselines.cjs <candidate-dir> [<previous-addresses.json>]",
+    )
+  const wiring = loadJson(
+    join(directory, "dist", "wiring.json"),
+    "candidate wiring.json",
+  )
+  const candidate = loadJson(
+    join(directory, "dist", "addresses.json"),
+    "candidate addresses.json",
+  )
+  const previous = previousPath
+    ? loadJson(previousPath, "previous addresses.json")
+    : {}
+  await checkPinBaselines(
+    wiring,
+    candidate,
+    previous,
+    alchemyRpc(process.env.ALCHEMY_API_KEY),
+  )
+}
+
+module.exports = { alchemyRpc, checkPinBaselines }
+
+if (require.main === module) {
+  main(process.argv[2], process.argv[3]).catch((error) => {
+    console.error(error.message)
+    process.exitCode = 1
+  })
+}

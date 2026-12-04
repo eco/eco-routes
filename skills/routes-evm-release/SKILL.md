@@ -57,6 +57,10 @@ Each release has two tags:
 
 The approved job rechecks finalized Solana peers against the reviewed candidate through Alchemy before remote writes. A retry of an already-published release compares tags and assets without calling RPC or writing remote state. Address Impact and Reproduce release use neither RPC nor the Alchemy secret.
 
+The approved job also rechecks occupied EVM addresses without a prior pin
+commitment. If it cannot prove the address is empty or that the published
+runtime matches, it stops before writing any ref.
+
 After authorization for this exact dispatch, set `WORKFLOW_REF` to the reviewed short branch name (`main` or `releases/<major>.<minor>.x`):
 
 ```bash
@@ -179,7 +183,7 @@ The local commands are in `RELEASE.md` under "Reproducing a release". The local 
 
 ## Change release parameters, salts, or topology
 
-The next release picks up changes to any of the three source files. See [the field reference](../../RELEASE.md#changing-what-a-release-contains).
+The next release picks up changes to the source files in `release/`. See [the field reference](../../RELEASE.md#changing-what-a-release-contains).
 
 Rules:
 
@@ -192,6 +196,7 @@ Rules:
 - A number above 2^53, such as a CCIP chain selector, is written as a string. The build refuses it as a JSON number, which would be rounded.
 - An argument is part of the address as written: `"200000"` and `200000` are two different arguments.
 - `deployArgs` are not part of the address.
+- `release/protocol-pins.json` fixes the bridge endpoints and native aliases at release time without changing the address derivation. For an existing chain and address, changing a committed constructor pin requires a salt raise. Retiring a target does not erase its commitment.
 - The workflow uses the public repository variable `DEPLOYER_ADDRESS`. Changing it moves every address. Only deployment uses the private key, and its signer must match the manifest.
 - `release/salts.json` lists every instance in `release/instances.json` with its number, including those at 0. It lists no other instance.
 - Raising a number gives that instance a new address on every chain in the next release.

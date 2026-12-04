@@ -1,4 +1,8 @@
-import { parseProtocolPins, resolveProtocolPins } from '../protocol-pins'
+import {
+  parseProtocolPins,
+  pinnedInputs,
+  resolveProtocolPins,
+} from '../protocol-pins'
 
 const address = '0x1111111111111111111111111111111111111111'
 const hyperlane = { mailbox: address } as const
@@ -8,15 +12,22 @@ const cctp = {
   tokenMinter: address,
   usdc: address,
 }
+const portal = { nativeErc20: '0x0000000000000000000000000000000000000000' }
+const ccip = { router: address }
+const delegate = '0x2222222222222222222222222222222222222222'
+const layerzero = { endpoint: address, delegate }
 const topology = {
-  '1': { instances: ['HyperProver', 'CCTPProver'] },
+  '1': {
+    instances: ['HyperProver', 'CCTPProver', 'CCIPProver', 'LayerZeroProver'],
+  },
   '10': { instances: ['CCTPProver'] },
   '11': { instances: ['Portal'] },
   '728126428': { instances: ['HyperProverTron'] },
 }
 const chains = {
-  '1': { hyperlane, cctp },
+  '1': { hyperlane, cctp, ccip, layerzero },
   '10': { cctp },
+  '11': { portal },
   '728126428': { hyperlane },
 }
 
@@ -27,15 +38,37 @@ it('pins only protocols hosted by the release topology', () => {
   })
 })
 
-it('derives the Tron mailbox instead of accepting a duplicate source pin', () => {
+it('derives the Tron mailbox and LayerZero delegate without duplicate inputs', () => {
   const { '728126428': tron, ...source } = chains
   const mailbox = tron.hyperlane.mailbox
-  expect(
-    resolveProtocolPins({ schema: 1, chains: source }, topology, mailbox),
-  ).toEqual({ schema: 1, chains })
+  const raw = {
+    ...source,
+    '1': { ...source['1'], layerzero: { endpoint: address } },
+  }
+  const resolved = resolveProtocolPins(
+    { schema: 1, chains: raw },
+    topology,
+    mailbox,
+    delegate,
+  )
+  expect(resolved).toEqual({ schema: 1, chains })
+  expect(pinnedInputs(resolved, '1', 'LayerZeroProver')).toEqual(layerzero)
   expect(() =>
-    resolveProtocolPins({ schema: 1, chains }, topology, mailbox),
+    resolveProtocolPins(
+      { schema: 1, chains: { ...raw, '728126428': tron } },
+      topology,
+      mailbox,
+      delegate,
+    ),
   ).toThrow(/unexpected.*728126428/)
+  expect(() =>
+    resolveProtocolPins(
+      { schema: 1, chains: source },
+      topology,
+      mailbox,
+      delegate,
+    ),
+  ).toThrow(/layerzero.*unexpected.*delegate/)
 })
 
 it('canonicalizes checksummed addresses to lowercase', () => {
@@ -48,16 +81,19 @@ it('canonicalizes checksummed addresses to lowercase', () => {
 })
 
 it.each([
-  [{ ...chains, '11': {} }, /unexpected.*11/],
+  [{ ...chains, '11': {} }, /11.*missing.*portal/],
   [{ ...chains, '1399811149': { hyperlane } }, /unexpected.*1399811149/],
-  [{ ...chains, '1': { hyperlane } }, /1.*missing.*cctp/],
+  [{ ...chains, '1': { hyperlane, ccip, layerzero } }, /1.*missing.*cctp/],
   [{ ...chains, '10': { cctp, hyperlane } }, /10.*unexpected.*hyperlane/],
   [
     { ...chains, '10': { cctp: { ...cctp, usdc: '0x1234' } } },
     /10.*usdc.*address/,
   ],
   [
-    { ...chains, '1': { cctp, hyperlane: { ...hyperlane, extra: address } } },
+    {
+      ...chains,
+      '1': { ...chains['1'], hyperlane: { ...hyperlane, extra: address } },
+    },
     /1.*hyperlane.*unexpected.*extra/,
   ],
   [

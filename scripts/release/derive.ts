@@ -32,6 +32,7 @@ import {
   type ReleaseConfig,
   type SaltsConfig,
 } from './config'
+import type { PinCommitments } from './pin-ledger'
 import { validateConfig } from './rules'
 
 /** Changing this string moves every address */
@@ -126,6 +127,8 @@ export interface AddressesFile {
     InstanceRecord & { chains: Record<string, InstanceRecord> }
   >
   exceptions: ReleaseException[]
+  /** Includes retired chain/address rows so re-adding a target cannot rewrite its pins. */
+  pinCommitments?: PinCommitments
 }
 
 export interface DeriveInput {
@@ -193,16 +196,21 @@ export function create2Address(guarded: Hex, initCodeHash: Hex): Address {
   )
 }
 
-/** Where CreateX's deployCreate3 puts any init code */
-export function create3Address(guarded: Hex): Address {
-  const proxy = slice(
+/** The CreateX proxy whose first CREATE deploys the instance. */
+export function create3ProxyAddress(guarded: Hex): Address {
+  return addressOf(
     keccak256(
       concat(['0xff', CREATEX.address, guarded, CREATE3_PROXY_INIT_CODE_HASH]),
     ),
-    12,
   )
+}
+
+/** Where CreateX's deployCreate3 puts any init code */
+export function create3Address(guarded: Hex): Address {
   // The address of the first contract the proxy creates: rlp([proxy, 1])
-  return addressOf(keccak256(concat(['0xd694', proxy, '0x01'])))
+  return addressOf(
+    keccak256(concat(['0xd694', create3ProxyAddress(guarded), '0x01'])),
+  )
 }
 
 function grind(

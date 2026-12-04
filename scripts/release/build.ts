@@ -33,10 +33,15 @@ import { constructorInputs, encodeArgs, resolveArgs } from './args'
 import {
   argsOn,
   contractName,
+  deployInputs,
+  entriesOf,
+  integer,
   peerReferences,
   references,
   sourcePath,
   TRON_CHAIN_ID,
+  type Args,
+  type InstanceConfig,
   type ReleaseConfig,
   type SaltsConfig,
 } from './config'
@@ -44,15 +49,20 @@ import {
   assertDeployer,
   codeVersions,
   CREATEX,
+  create3ProxyAddress,
   DERIVATION_DOMAIN,
   deriveRelease,
+  guardedSalt,
   TRON_CREATE2,
   type AddressesFile,
   type ContractBuild,
 } from './derive'
+import { pinCommitments, verifyPinCommitments } from './pin-ledger'
 import {
   fixedTronMailbox,
   parseProtocolPins,
+  pinGroup,
+  pinnedInputs,
   PROTOCOL_PINS,
   resolveProtocolPins,
   type ProtocolPins,
@@ -275,8 +285,8 @@ function serviceAddresses(topology: Topology, addresses: AddressesFile) {
  * test/release/PortalCreates.t.sol pins this order and the vault address
  * formula. Each one's only immutable is its creator, the Portal.
  */
-const PORTAL = 'contracts/Portal.sol:Portal'
-const PORTAL_CREATES = {
+export const PORTAL = 'contracts/Portal.sol:Portal'
+export const PORTAL_CREATES = {
   vaultImplementation: {
     nonce: 1n,
     contract: 'contracts/vault/Vault.sol:Vault',
@@ -292,11 +302,7 @@ const VAULT_PROXY = 'contracts/vault/Proxy.sol:Proxy'
 const RUNTIME_CODE_SCRIPT = path.join(__dirname, 'RuntimeCode.s.sol')
 const BYTES32 = /^0x[0-9a-f]{64}$/
 
-/**
- * What only the compiler and the EVM tell, so `verifyDist` reads it back from
- * the published file instead of deriving it. A rebuild (Reproduce release)
- * derives it again.
- */
+/** Compiler creation code and offline constructor results used to write wiring. */
 interface Executed {
   /** Creation code of `VAULT_PROXY`, when the release has a Portal */
   vaultProxyCreationCode?: Hex
@@ -306,19 +312,55 @@ interface Executed {
   creationCodeHashes: Record<string, Partial<Record<PortalCreation, Hex>>>
 }
 
-/** One init code to execute, and where its runtime code hash belongs */
-interface CodeRun {
+/** One constructor whose args can be resolved without deployment inputs. */
+interface CodeSlot {
   chain: string
-  /** The instance it deploys, or what the chain's Portal (by instance) creates */
-  of: { instance: string } | { creation: PortalCreation; portal: string }
-  /** The creating address, when the code stores it */
-  deployer?: Address
-  initCode: Hex
-  dependencies: Address[]
+  name: string
+  args: Args
+  inputs: Record<string, Address>
 }
 
-/** Where a runtime code hash belongs */
-type CodeSlot = Pick<CodeRun, 'chain' | 'of'> & { mailbox?: Address }
+interface CodeRun {
+  slot: CodeSlot
+  creator: Address
+  deployed: Address
+  create2Salt: Hex
+  create3: boolean
+  initCode: Hex
+  dependencies: Address[]
+  transmitter: Address
+  localDomain: number
+  endpoint: Address
+  children: Address[]
+}
+
+function constructorPlan(
+  instance: InstanceConfig,
+  pins: ProtocolPins,
+  chain: string,
+  name: string,
+): Pick<CodeSlot, 'args' | 'inputs'> {
+  const args = argsOn(instance, chain)
+  const inputs = pinnedInputs(pins, chain, name)
+
+  for (const [key, pin] of Object.entries(inputs)) {
+    const written = args[key]
+    if (
+      written !== undefined &&
+      written !== `$${key}` &&
+      (typeof written !== 'string' ||
+        written.toLowerCase() !== pin.toLowerCase())
+    ) {
+      throw new Error(
+        `${name} on chain ${chain}: ${key} disagrees with its release pin`,
+      )
+    }
+  }
+
+  for (const key of instance.deployArgs ?? []) args[key] = `$${key}`
+
+  return { args, inputs }
+}
 
 /** Every instance's address on one chain, as `@Name` resolves there */
 function addressesOn(
@@ -337,15 +379,16 @@ function addressesOn(
 /**
  * What each chain's released contracts are wired to, for integrators who pin
  * them: every constructor argument as the deployment passes it, with each
- * reference resolved to the address on that chain. A `$name` value is a
- * deployment input, such as a bridge endpoint. Also what the Portal creates
- * and the runtime code hash of every contract the release fixes completely.
+ * reference resolved to the address on that chain. A `$name` value remains
+ * only for inputs that deployment owns. Also includes the runtime hashes
+ * the release can derive offline and the contracts each Portal creates.
  */
 function wiring(
   config: ReleaseConfig,
   topology: Topology,
   addresses: AddressesFile,
   abis: Record<string, Abi>,
+  pins: ProtocolPins,
   executed: Executed,
 ) {
   return {
@@ -360,6 +403,7 @@ function wiring(
             config,
             addresses,
             abis,
+            pins,
             executed,
             chain,
             instances,
@@ -378,6 +422,7 @@ function wireChain(
   config: ReleaseConfig,
   addresses: AddressesFile,
   abis: Record<string, Abi>,
+  pins: ProtocolPins,
   executed: Executed,
   chain: string,
   instances: string[],
@@ -389,14 +434,17 @@ function wireChain(
       const instance = config.production[name]
       const { address, codeVersion } = recordOn(addresses, name, chain)
       const runtimeCodeHash = executed.runtimeCodeHashes[chain]?.[name]
+      const { args, inputs } = constructorPlan(instance, pins, chain, name)
       const constructor = resolveArgs(
         constructorInputs(abis[instance.contract]),
-        argsOn(instance, chain),
+        args,
         {
           addresses: onChain,
           self: address,
           chainId: Number(chain),
-          ...(instance.tvm ? { inputs: { deployer: addresses.deployer } } : {}),
+          inputs: instance.tvm
+            ? { ...inputs, deployer: addresses.deployer }
+            : inputs,
         },
       )
 
@@ -459,45 +507,23 @@ function portalCreations(portal: Address, executed: Executed, chain: string) {
   }
 }
 
-/**
- * Where the release fixes deployed code completely, so its runtime code hash
- * is published: EVM CREATE2 instances without deployment inputs, EVM
- * HyperProver with its pinned mailbox, and what each EVM Portal creates.
- * The other instances still need live deployment inputs or TVM execution.
- */
 function fixedCode(
   config: ReleaseConfig,
   topology: Topology,
-  addresses: AddressesFile,
   pins: ProtocolPins,
 ): CodeSlot[] {
   return Object.entries(topology).flatMap(([chain, { instances }]) =>
     instances.flatMap((name) => {
       const instance = config.production[name]
-      const record = recordOn(addresses, name, chain)
-      const deployArgs = instance.deployArgs ?? []
-      const mailbox =
-        name === 'HyperProver' &&
-        !instance.tvm &&
-        record.kind === 'create3' &&
-        deployArgs.length === 1 &&
-        deployArgs[0] === 'mailbox'
-          ? pins.chains[chain]?.hyperlane?.mailbox
-          : undefined
-      const isFixed =
-        !instance.tvm && record.kind === 'create2' && deployArgs.length === 0
-      const own: CodeSlot[] =
-        isFixed || mailbox ? [{ chain, of: { instance: name }, mailbox }] : []
+      if (instance.tvm) return []
 
-      if (!isEvmPortal(instance)) return own
+      const { args, inputs } = constructorPlan(instance, pins, chain, name)
 
-      return [
-        ...own,
-        ...PORTAL_CREATIONS.map((creation) => ({
-          chain,
-          of: { creation, portal: name },
-        })),
-      ]
+      return deployInputs(args).every((key) =>
+        Object.prototype.hasOwnProperty.call(inputs, key),
+      )
+        ? [{ chain, name, args, inputs }]
+        : []
     }),
   )
 }
@@ -506,140 +532,144 @@ const instanceKey = (chain: string, name: string): string => `${chain} ${name}`
 const creationKey = (chain: string, creation: string): string =>
   `${chain} Portal creates ${creation}`
 
-/** How `verifyDist` compares the published hashes with `fixedCode` */
-function slotKey({ chain, of }: CodeSlot): string {
-  return 'instance' in of
-    ? instanceKey(chain, of.instance)
-    : creationKey(chain, of.creation)
+function hashesOf(executed: Executed): Map<string, Hex> {
+  const hashes = new Map<string, Hex>()
+
+  for (const [chain, byName] of Object.entries(executed.runtimeCodeHashes)) {
+    for (const [name, hash] of Object.entries(byName)) {
+      hashes.set(instanceKey(chain, name), hash)
+    }
+  }
+  for (const [chain, byCreation] of Object.entries(
+    executed.creationCodeHashes,
+  )) {
+    for (const [creation, hash] of Object.entries(byCreation)) {
+      hashes.set(creationKey(chain, creation), hash)
+    }
+  }
+
+  return hashes
 }
 
-/** Rejects published runtime code hashes that are not exactly `fixedCode`'s, each a bytes32 */
-function assertExecuted(slots: CodeSlot[], executed: Executed): void {
-  const published = [
-    ...Object.entries(executed.runtimeCodeHashes).flatMap(([chain, byName]) =>
-      Object.entries(byName).map(([name, hash]) => ({
-        key: instanceKey(chain, name),
-        hash,
-      })),
-    ),
-    ...Object.entries(executed.creationCodeHashes).flatMap(
-      ([chain, byCreation]) =>
-        Object.entries(byCreation).map(([creation, hash]) => ({
-          key: creationKey(chain, creation),
-          hash,
-        })),
-    ),
-  ]
-  const malformed = published.filter(
-    ({ hash }) => typeof hash !== 'string' || !BYTES32.test(hash),
+/** Reject missing, extra, malformed, or false claims even with regenerated checksums. */
+function assertExecuted(expected: Executed, published: Executed): void {
+  const actualHashes = hashesOf(published)
+  const expectedHashes = hashesOf(expected)
+  const malformed = [...actualHashes].filter(
+    ([, hash]) => typeof hash !== 'string' || !BYTES32.test(hash),
   )
 
   if (malformed.length > 0) {
     throw new Error(
-      `${WIRING}: runtimeCodeHash is not a bytes32 for ${malformed.map(({ key }) => key).join(', ')}`,
+      `${WIRING}: runtimeCodeHash is not a bytes32 for ${malformed.map(([key]) => key).join(', ')}`,
     )
   }
 
-  const expected = slots.map(slotKey).sort()
-  const actual = published.map(({ key }) => key).sort()
-
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+  if (
+    actualHashes.size !== expectedHashes.size ||
+    [...actualHashes.keys()].some((key) => !expectedHashes.has(key))
+  ) {
+    const expectedKeys = [...expectedHashes.keys()].sort()
+    const actualKeys = [...actualHashes.keys()].sort()
     throw new Error(
-      `${WIRING} has runtime code hashes for ${actual.join(', ')}, but the release fixes ${expected.join(', ')}`,
+      `${WIRING} has runtime code hashes for ${actualKeys.join(', ')}, but the release fixes ${expectedKeys.join(', ')}`,
     )
+  }
+
+  for (const [key, hash] of expectedHashes) {
+    if (actualHashes.get(key) !== hash) {
+      throw new Error(
+        `${WIRING}: runtimeCodeHash does not follow from the release for ${key}`,
+      )
+    }
   }
 }
 
-/**
- * The runtime code hash of everything `fixedCode` lists, from one
- * `RUNTIME_CODE_SCRIPT` run: each instance's init code is the one its
- * address commits to, run on that chain's ID; what a Portal creates runs
- * from the Portal's address.
- */
+/** Hash each constructor and, for Portal, the children created in that same run. */
 function executeFixedCode(
-  rootDir: string,
   slots: CodeSlot[],
   config: ReleaseConfig,
   addresses: AddressesFile,
   artifacts: Record<string, Artifact>,
 ): Pick<Executed, 'runtimeCodeHashes' | 'creationCodeHashes'> {
   const runs = slots.map((slot) =>
-    'instance' in slot.of
-      ? instanceRun(
-          config,
-          addresses,
-          artifacts,
-          slot.chain,
-          slot.of.instance,
-          slot.mailbox,
-        )
-      : {
-          ...slot,
-          deployer: recordOn(addresses, slot.of.portal, slot.chain).address,
-          initCode:
-            artifacts[PORTAL_CREATES[slot.of.creation].contract].bytecode
-              .object,
-          dependencies: [],
-        },
+    instanceRun(config, addresses, artifacts, slot),
   )
-  const hashes = runtimeCodeScript(rootDir, runs)
+  const hashes = runtimeCodeScript(runs)
   const executed: Pick<Executed, 'runtimeCodeHashes' | 'creationCodeHashes'> = {
     runtimeCodeHashes: {},
     creationCodeHashes: {},
   }
 
-  runs.forEach(({ chain, of }, index) => {
-    if ('instance' in of) {
-      executed.runtimeCodeHashes[chain] = {
-        ...executed.runtimeCodeHashes[chain],
-        [of.instance]: hashes[index],
-      }
+  let next = 0
+  for (const {
+    slot: { chain, name },
+    children,
+  } of runs) {
+    const chainHashes = (executed.runtimeCodeHashes[chain] ??= {})
+    chainHashes[name] = hashes[next++]
 
-      return
+    if (children.length) {
+      executed.creationCodeHashes[chain] = Object.fromEntries(
+        PORTAL_CREATIONS.map((creation) => [creation, hashes[next++]]),
+      )
     }
-
-    executed.creationCodeHashes[chain] = {
-      ...executed.creationCodeHashes[chain],
-      [of.creation]: hashes[index],
-    }
-  })
+  }
 
   return executed
 }
 
-/**
- * Runs `RUNTIME_CODE_SCRIPT` once over every run. The input goes through a
- * file under the forge output directory, which foundry.toml lets scripts
- * read: every init code together is too large for one environment string
- * on Linux.
- */
-function runtimeCodeScript(rootDir: string, runs: CodeRun[]): Hex[] {
+/** Run only the trusted script in an isolated offline Forge project. */
+function runtimeCodeScript(runs: CodeRun[]): Hex[] {
   if (runs.length === 0) return []
 
-  const dir = fs.mkdtempSync(path.join(rootDir, 'out', 'release-runtime-code-'))
+  const solc = findSolc()
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-runtime-code-'))
   const input = path.join(dir, 'input.bin')
+  const script = path.join(dir, path.basename(RUNTIME_CODE_SCRIPT))
 
   try {
+    fs.copyFileSync(RUNTIME_CODE_SCRIPT, script)
+    fs.writeFileSync(
+      path.join(dir, 'foundry.toml'),
+      '[profile.default]\nevm_version = "paris"\nffi = false\n' +
+        'fs_permissions = [{ access = "read", path = "./input.bin" }]\n',
+    )
     fs.writeFileSync(input, Buffer.from(encodeRuns(runs).slice(2), 'hex'))
     const output = run(
       'forge',
       [
         'script',
-        RUNTIME_CODE_SCRIPT,
+        `${script}:RuntimeCode`,
         '--root',
-        rootDir,
-        '--skip',
-        'test',
+        dir,
+        '--use',
+        solc,
+        '--offline',
+        '--threads',
+        '2',
         '--json',
       ],
-      { cwd: rootDir, env: { ...process.env, RUNTIME_CODE_INPUT: input } },
+      {
+        cwd: dir,
+        env: {
+          PATH: process.env.PATH,
+          HOME: dir,
+          XDG_CONFIG_HOME: dir,
+          RUNTIME_CODE_INPUT: input,
+        },
+      },
     )
     const hashes = (scriptReturns(output).match(/0x[0-9a-f]{64}/g) ??
       []) as Hex[]
 
-    if (hashes.length !== runs.length) {
+    const count = runs.reduce(
+      (total, { children }) => total + 1 + children.length,
+      0,
+    )
+    if (hashes.length !== count) {
       throw new Error(
-        `${path.basename(RUNTIME_CODE_SCRIPT)} returned ${hashes.length} hashes for ${runs.length} init codes`,
+        `${path.basename(RUNTIME_CODE_SCRIPT)} returned ${hashes.length} hashes for ${count} deployed contracts`,
       )
     }
 
@@ -657,20 +687,20 @@ function encodeRuns(runs: CodeRun[]): Hex {
         type: 'tuple[]',
         components: [
           { type: 'uint256', name: 'chainId' },
-          { type: 'address', name: 'deployer' },
+          { type: 'address', name: 'creator' },
+          { type: 'address', name: 'deployed' },
+          { type: 'bytes32', name: 'create2Salt' },
+          { type: 'bool', name: 'create3' },
           { type: 'bytes', name: 'initCode' },
           { type: 'address[]', name: 'dependencies' },
+          { type: 'address', name: 'transmitter' },
+          { type: 'uint32', name: 'localDomain' },
+          { type: 'address', name: 'endpoint' },
+          { type: 'address[]', name: 'children' },
         ],
       },
     ],
-    [
-      runs.map(({ chain, deployer, initCode, dependencies }) => ({
-        chainId: BigInt(chain),
-        deployer: deployer ?? zeroAddress,
-        initCode,
-        dependencies,
-      })),
-    ],
+    [runs.map(({ slot, ...run }) => ({ chainId: BigInt(slot.chain), ...run }))],
   )
 }
 
@@ -679,45 +709,84 @@ function instanceRun(
   config: ReleaseConfig,
   addresses: AddressesFile,
   artifacts: Record<string, Artifact>,
-  chain: string,
-  name: string,
-  mailbox?: Address,
+  slot: CodeSlot,
 ): CodeRun {
+  const { chain, name, args, inputs } = slot
   const instance = config.production[name]
   const record = recordOn(addresses, name, chain)
-  const args = argsOn(instance, chain)
   const { abi, bytecode } = artifacts[instance.contract]
   const initCode = concat([
     bytecode.object,
-    encodeArgs(
-      constructorInputs(abi),
-      mailbox ? { ...args, mailbox: '$mailbox' } : args,
-      {
-        addresses: addressesOn(config, addresses, chain),
-        ...(mailbox && {
-          self: record.address,
-          chainId: Number(chain),
-          inputs: { mailbox },
-        }),
-      },
-    ),
+    encodeArgs(constructorInputs(abi), args, {
+      addresses: addressesOn(config, addresses, chain),
+      self: record.address,
+      chainId: Number(chain),
+      inputs,
+    }),
   ])
 
   // CREATE3 addresses do not commit to constructor bytecode.
-  if (!mailbox && keccak256(initCode) !== record.initCodeHash) {
+  if (
+    record.kind === 'create2' &&
+    keccak256(initCode) !== record.initCodeHash
+  ) {
     throw new Error(
       `${name} on chain ${chain}: the init code to run is not the one its address commits to`,
     )
   }
 
+  const salt = guardedSalt(addresses.deployer, record.salt)
+  const create3 = record.kind === 'create3'
+  const group = pinGroup(name)
+  const transmitter = group === 'cctp' ? inputs.transmitter : zeroAddress
+
   return {
-    chain,
-    of: { instance: name },
+    slot,
+    creator: create3 ? create3ProxyAddress(salt) : CREATEX.address,
+    deployed: record.address,
+    create2Salt: salt,
+    create3,
     initCode,
     dependencies: references(args).map(
       (dependency) => recordOn(addresses, dependency, chain).address,
     ),
+    transmitter,
+    localDomain: group === 'cctp' ? cctpLocalDomain(chain, args) : 0,
+    endpoint: group === 'layerzero' ? inputs.endpoint : zeroAddress,
+    children: isEvmPortal(instance)
+      ? PORTAL_CREATIONS.map((creation) =>
+          getContractAddress({
+            from: record.address,
+            nonce: PORTAL_CREATES[creation].nonce,
+          }),
+        )
+      : [],
   }
+}
+
+/** Recover the local domain from the unfiltered table given to CCTPProver. */
+function cctpLocalDomain(chain: string, args: Args): number {
+  const domains = entriesOf(args.domainConfig).flatMap((entry) =>
+    typeof entry === 'object' &&
+    !Array.isArray(entry) &&
+    integer(entry.chainId) === BigInt(chain)
+      ? [integer(entry.domain)]
+      : [],
+  )
+  const [domain] = domains
+
+  if (
+    domains.length !== 1 ||
+    domain === undefined ||
+    domain < 0n ||
+    domain > 0xffffffffn
+  ) {
+    throw new Error(
+      `CCTPProver on chain ${chain}: expected one uint32 local domain in domainConfig`,
+    )
+  }
+
+  return Number(domain)
 }
 
 /** The `returns` of a `forge script --json` run, as forge prints them */
@@ -920,6 +989,35 @@ function standardJsonInput(
   return input
 }
 
+/** Derive Proxy init code without a checkout or trusting bytes from wiring. */
+function releasedVaultProxy(input: string, portal: Artifact): Hex {
+  const standardJson = JSON.parse(input)
+  standardJson.settings.outputSelection = Object.fromEntries(
+    [PORTAL, VAULT_PROXY].map((contract) => [
+      sourcePath(contract),
+      { [contractName(contract)]: ['evm.bytecode.object'] },
+    ]),
+  )
+  const output = JSON.parse(
+    run(findSolc(), ['--standard-json', '--no-import-callback'], {
+      cwd: os.tmpdir(),
+      input: JSON.stringify(standardJson),
+    }),
+  )
+  const bytecode = (contract: string): string | undefined =>
+    output.contracts?.[sourcePath(contract)]?.[contractName(contract)]?.evm
+      ?.bytecode?.object
+  const proxy = bytecode(VAULT_PROXY)
+
+  if (`0x${bytecode(PORTAL)}` !== portal.bytecode.object || !proxy) {
+    throw new Error(
+      'Portal.standard-json-input.json does not compile to the released Portal and vault proxy',
+    )
+  }
+
+  return `0x${proxy}`
+}
+
 /** One line per instance and per chain that has or had its own address */
 export function summarize(
   addresses: AddressesFile,
@@ -971,11 +1069,22 @@ export function summarize(
 /**
  * Checks the release asset set, rederives every address, and verifies the
  * resolved Solana peers using the original SVM bytes, not a release asset.
+ * Runtime hashes are rederived offline. Authenticate the release before
+ * evaluating the bytecode it carries; these checks do not prove provenance.
  */
 export function verifyDist(
   outDir: string,
   prefix?: string,
   svmProgramIds?: Buffer,
+): void {
+  verifyDistWithRuntime(outDir, prefix, svmProgramIds)
+}
+
+function verifyDistWithRuntime(
+  outDir: string,
+  prefix?: string,
+  svmProgramIds?: Buffer,
+  built?: Executed,
 ): void {
   const read = (file: string): string =>
     fs.readFileSync(path.join(outDir, file), 'utf8')
@@ -1062,10 +1171,12 @@ export function verifyDist(
     }
   }
 
+  const artifacts: Record<string, Artifact> = {}
   const contracts: Record<string, ContractBuild> = Object.fromEntries(
     Object.values(config.production).map(({ contract }) => {
       const name = contractName(contract)
-      const artifact = JSON.parse(read(`${name}.artifact.json`))
+      const artifact: Artifact & { contract: string; codeVersion: string } =
+        JSON.parse(read(`${name}.artifact.json`))
       const listed = manifest.contracts[name]
       if (
         artifact.contract !== contract ||
@@ -1079,6 +1190,7 @@ export function verifyDist(
       if (read(`${name}.abi.json`) !== json(artifact.abi)) {
         throw new Error(`${name}.abi.json is not the ABI of its artifact`)
       }
+      artifacts[contract] = artifact
       return [
         contract,
         {
@@ -1098,8 +1210,9 @@ export function verifyDist(
     contracts,
     prefix,
   })
-  // Without the previous release, what moved since then cannot be rederived
-  const expected = { ...addresses, previousVersion: null, exceptions: [] }
+  // Historical metadata is checked separately from address derivation.
+  const { pinCommitments: publishedCommitments, ...derivedFields } = addresses
+  const expected = { ...derivedFields, previousVersion: null, exceptions: [] }
   if (JSON.stringify(derived) !== JSON.stringify(expected)) {
     throw new Error(
       'addresses.json does not follow from the other release assets',
@@ -1119,8 +1232,17 @@ export function verifyDist(
   ) {
     throw new Error(`${PROTOCOL_PINS} disagrees with HyperProverTron mailbox`)
   }
+  const deployer = addresses.deployer.toLowerCase()
+  for (const [chain, { layerzero }] of Object.entries(pins.chains)) {
+    if (layerzero && layerzero.delegate !== deployer) {
+      throw new Error(
+        `${PROTOCOL_PINS}: chain ${chain} LayerZero delegate is not the release deployer`,
+      )
+    }
+  }
 
   const service = serviceAddresses(topology, addresses)
+  verifyPinCommitments(publishedCommitments, service.chains, pins)
   if (read(SERVICE_ADDRESSES) !== json(service)) {
     throw new Error(
       `${SERVICE_ADDRESSES} does not follow from the release topology`,
@@ -1130,10 +1252,26 @@ export function verifyDist(
     Object.entries(contracts).map(([contract, { abi }]) => [contract, abi]),
   )
   const published = read(WIRING)
-  const executed = executedOf(JSON.parse(published))
-  assertExecuted(fixedCode(config, topology, addresses, pins), executed)
+  const executed: Executed = built ?? {
+    ...(artifacts[PORTAL] && {
+      vaultProxyCreationCode: releasedVaultProxy(
+        read('Portal.standard-json-input.json'),
+        artifacts[PORTAL],
+      ),
+    }),
+    ...executeFixedCode(
+      fixedCode(config, topology, pins),
+      config,
+      addresses,
+      artifacts,
+    ),
+  }
+  assertExecuted(executed, executedOf(JSON.parse(published)))
 
-  if (published !== json(wiring(config, topology, addresses, abis, executed))) {
+  if (
+    published !==
+    json(wiring(config, topology, addresses, abis, pins, executed))
+  ) {
     throw new Error(`${WIRING} does not follow from the other release assets`)
   }
   if (
@@ -1186,6 +1324,7 @@ export function buildRelease(options: BuildOptions): string {
     JSON.parse(fs.readFileSync(inRoot('release', PROTOCOL_PINS), 'utf8')),
     topology,
     fixedTronMailbox(topology, config, options.deployer),
+    options.deployer,
   )
 
   const released = Array.from(
@@ -1252,31 +1391,24 @@ export function buildRelease(options: BuildOptions): string {
       ]),
     ),
   })
-  fs.writeFileSync(inRoot('release', 'addresses.json'), json(addresses))
   const service = serviceAddresses(topology, addresses)
+  addresses.pinCommitments = pinCommitments(
+    previous?.pinCommitments,
+    service.chains,
+    pins,
+  )
+  fs.writeFileSync(inRoot('release', 'addresses.json'), json(addresses))
   const hasPortal = released.includes(PORTAL)
-  const portalCreated = hasPortal
-    ? PORTAL_CREATIONS.map((creation) => PORTAL_CREATES[creation].contract)
-    : []
   const executed: Executed = {
     ...(hasPortal && {
       vaultProxyCreationCode: readArtifact(rootDir, VAULT_PROXY).bytecode
         .object,
     }),
     ...executeFixedCode(
-      rootDir,
-      fixedCode(config, topology, addresses, pins),
+      fixedCode(config, topology, pins),
       config,
       addresses,
-      {
-        ...artifacts,
-        ...Object.fromEntries(
-          portalCreated.map((contract) => [
-            contract,
-            readArtifact(rootDir, contract),
-          ]),
-        ),
-      },
+      artifacts,
     ),
   }
 
@@ -1295,6 +1427,7 @@ export function buildRelease(options: BuildOptions): string {
         Object.fromEntries(
           released.map((contract) => [contract, artifacts[contract].abi]),
         ),
+        pins,
         executed,
       ),
     ),
@@ -1411,7 +1544,7 @@ export function buildRelease(options: BuildOptions): string {
       svm.programIds,
     )
   }
-  verifyDist(outDir, options.prefix, svm?.programIds)
+  verifyDistWithRuntime(outDir, options.prefix, svm?.programIds, executed)
 
   return [
     summarize(addresses, previous),

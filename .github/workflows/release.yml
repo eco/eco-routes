@@ -182,6 +182,17 @@ jobs:
           fi
           node scripts/release/svm-ready.cjs "$RUNNER_TEMP/candidate" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Check occupied pin baselines
+        if: steps.plan.outputs.version != ''
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: |
+          previous=()
+          if [ -s "$RUNNER_TEMP/previous-addresses.json" ]; then
+            previous=("$RUNNER_TEMP/previous-addresses.json")
+          fi
+          node scripts/release/pin-baselines.cjs "$RUNNER_TEMP/candidate" "${previous[@]}"
+
       - name: Summarize the release candidate
         if: steps.plan.outputs.version != ''
         working-directory: ${{ runner.temp }}/candidate
@@ -304,6 +315,21 @@ jobs:
               ;;
             *) echo "::error::Unexpected release state for v${VERSION}"; exit 1 ;;
           esac
+
+      - name: Recheck occupied pin baselines after approval
+        if: steps.svm_recheck.outputs.read_only == 'false'
+        env:
+          ALCHEMY_API_KEY: ${{ secrets.ALCHEMY_API_KEY }}
+        run: |
+          manifest="$RUNNER_TEMP/candidate/dist/release-manifest.json"
+          previous=$(jq -r '.previousVersion // empty' "$manifest")
+          baseline=()
+          if [ -n "$previous" ]; then
+            git show "refs/tags/deploy/v${previous}:release/addresses.json" > "$RUNNER_TEMP/previous-addresses.json"
+            test "$(jq -er .version "$RUNNER_TEMP/previous-addresses.json")" = "$previous"
+            baseline=("$RUNNER_TEMP/previous-addresses.json")
+          fi
+          node scripts/release/pin-baselines.cjs "$RUNNER_TEMP/candidate" "${baseline[@]}"
 
       # A promotion must not leave the previous line without a branch if freezing fails.
       - name: Create the maintenance branch

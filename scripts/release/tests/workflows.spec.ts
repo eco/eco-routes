@@ -764,6 +764,11 @@ printf '%s\\n' "$@" > "$RUNNER_TEMP/created"
     expect(order.indexOf('Recheck the publish ref')).toBeLessThan(
       order.indexOf('Create the maintenance branch'),
     )
+    const pins = order.indexOf('Recheck occupied pin baselines after approval')
+    expect(pins).toBeGreaterThan(
+      order.indexOf('Recheck Solana peers after approval'),
+    )
+    expect(pins).toBeLessThan(order.indexOf('Create the maintenance branch'))
     expect(order.indexOf('Create the maintenance branch')).toBeLessThan(
       order.indexOf('Tag the stamped source'),
     )

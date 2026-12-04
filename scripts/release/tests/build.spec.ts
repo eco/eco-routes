@@ -14,6 +14,7 @@ import {
 import { buildRelease, verifyDist } from '../build'
 import { entriesOf, type ReleaseConfig, type SaltsConfig } from '../config'
 import type { AddressesFile } from '../derive'
+import type { ProtocolPins } from '../protocol-pins'
 import { readVersion } from '../versions'
 
 // Each release compiles the fixture project twice with forge
@@ -95,6 +96,64 @@ const dist = (root: string): Record<string, string> =>
       ]),
   )
 
+/** solc keys these fixtures' immutable references by declaration (AST ID). */
+function runtimeWithImmutables(
+  bytecode: {
+    object: Hex
+    immutableReferences: Record<string, { start: number }[]>
+  },
+  values: Hex[],
+): Hex {
+  const code = Buffer.from(bytecode.object.slice(2), 'hex')
+
+  for (const [index, refs] of Object.values(
+    bytecode.immutableReferences,
+  ).entries()) {
+    for (const { start } of refs) {
+      Buffer.from(pad(values[index]).slice(2), 'hex').copy(code, start)
+    }
+  }
+
+  return keccak256(code)
+}
+
+function updateFixture<T>(
+  root: string,
+  name: string,
+  change: (data: T) => void,
+): void {
+  const file = path.join(root, 'release', `${name}.json`)
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+  change(data)
+  fs.writeFileSync(file, JSON.stringify(data))
+}
+
+/** Recalculate both lists so verification reaches semantic checks. */
+function rewriteChecksums(dir: string): void {
+  const file = (name: string): string => path.join(dir, name)
+  const sha = (name: string): string =>
+    createHash('sha256')
+      .update(fs.readFileSync(file(name)))
+      .digest('hex')
+  const files = fs
+    .readdirSync(dir)
+    .filter((name) => name !== 'SHA256SUMS')
+    .sort()
+  const manifest = JSON.parse(
+    fs.readFileSync(file('release-manifest.json'), 'utf8'),
+  )
+  manifest.assets = Object.fromEntries(
+    files
+      .filter((name) => name !== 'release-manifest.json')
+      .map((name) => [name, sha(name)]),
+  )
+  fs.writeFileSync(file('release-manifest.json'), JSON.stringify(manifest))
+  fs.writeFileSync(
+    file('SHA256SUMS'),
+    files.map((name) => `${sha(name)}  ${name}\n`).join(''),
+  )
+}
+
 afterAll(() => {
   roots.forEach((root) => fs.rmSync(root, { recursive: true, force: true }))
 })
@@ -170,7 +229,7 @@ describe('buildRelease', () => {
     })
   })
 
-  it('publishes what each chain wires every constructor to, deployment inputs left as $name', () => {
+  it('publishes pinned constructor inputs and expected runtime code on each chain', () => {
     const { Portal, HyperProver, AggregatorProver } = first.addresses.production
     const assets = dist(firstRoot)
     const wiring = JSON.parse(assets['wiring.json'])
@@ -183,6 +242,11 @@ describe('buildRelease', () => {
       from: Portal.address,
       nonce: 1n,
     })
+    const executor = getContractAddress({ from: Portal.address, nonce: 2n })
+    const portalRuntime = runtimeWithImmutables(
+      JSON.parse(assets['Portal.artifact.json']).deployedBytecode,
+      ['0x00', vaultImplementation, executor],
+    )
     /** The runtime code `name` leaves when `creator` creates it: its immutables hold the creator */
     const createdBy = (name: string, creator: Hex): Hex => {
       const { deployedBytecode } = JSON.parse(
@@ -191,16 +255,7 @@ describe('buildRelease', () => {
           'utf8',
         ),
       )
-      const code = Buffer.from(deployedBytecode.object.slice(2), 'hex')
-      const references = Object.values(
-        deployedBytecode.immutableReferences,
-      ) as { start: number; length: number }[][]
-
-      for (const { start } of references.flat()) {
-        Buffer.from(pad(creator).slice(2), 'hex').copy(code, start)
-      }
-
-      return keccak256(code)
+      return runtimeWithImmutables(deployedBytecode, [creator])
     }
 
     expect(wiring.version).toBe('1.0.0')
@@ -217,8 +272,7 @@ describe('buildRelease', () => {
           contract: contract('Portal'),
           codeVersion: '1.0.0',
           address: Portal.address,
-          // Its only immutable holds the zero address, as in the template
-          runtimeCodeHash: runtime('Portal'),
+          runtimeCodeHash: portalRuntime,
           constructor: {
             nativeErc20: '0x0000000000000000000000000000000000000000',
           },
@@ -228,7 +282,7 @@ describe('buildRelease', () => {
               runtimeCodeHash: createdBy('Vault', Portal.address),
             },
             executor: {
-              address: getContractAddress({ from: Portal.address, nonce: 2n }),
+              address: executor,
               runtimeCodeHash: createdBy('Executor', Portal.address),
             },
           },
@@ -251,7 +305,7 @@ describe('buildRelease', () => {
           address: HyperProver.address,
           runtimeCodeHash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
           constructor: {
-            mailbox: '$mailbox',
+            mailbox: '0x2222222222222222222222222222222222222222',
             portal: Portal.address,
             provers: [pad(HyperProver.address), pad('0x01')],
             domainConfig: [
@@ -272,6 +326,195 @@ describe('buildRelease', () => {
     expect(wiring.vaultProxyCreationCode).toMatch(/^0x[0-9a-f]+$/)
     expect(Object.keys(wiring.chains['11'].contracts)).toEqual(['Portal'])
     expect(wiring.solana).toBeUndefined()
+  })
+
+  it('derives CREATE3 Portal runtime at its real address with the native token pin', () => {
+    const root = checkout()
+    const nativeErc20 = '0x9999999999999999999999999999999999999999'
+    updateFixture<ReleaseConfig>(root, 'instances', ({ production }) => {
+      production.Portal.args = {}
+      production.Portal.deployArgs = ['nativeErc20']
+    })
+    updateFixture<ProtocolPins>(root, 'protocol-pins', ({ chains }) => {
+      chains['10'].portal = { nativeErc20 }
+    })
+
+    const { addresses } = build(root, '1.0.0')
+    const portal = addresses.production.Portal
+    const assets = dist(root)
+    const chain = JSON.parse(assets['wiring.json']).chains['10']
+    const vault = getContractAddress({ from: portal.address, nonce: 1n })
+    const executor = getContractAddress({ from: portal.address, nonce: 2n })
+
+    expect(portal.kind).toBe('create3')
+    expect(chain.contracts.Portal.constructor).toEqual({ nativeErc20 })
+    expect(chain.contracts.Portal.runtimeCodeHash).toBe(
+      runtimeWithImmutables(
+        JSON.parse(assets['Portal.artifact.json']).deployedBytecode,
+        [nativeErc20, vault, executor],
+      ),
+    )
+  })
+
+  it('derives pinned bridge runtime hashes offline and records the release deployer as LayerZero delegate', () => {
+    const root = checkout()
+    const transmitter = '0x4444444444444444444444444444444444444444'
+    const endpoint = '0x5555555555555555555555555555555555555555'
+    const router = '0x6666666666666666666666666666666666666666'
+    const domains = [
+      { domain: 1, chainId: 1 },
+      { domain: 2, chainId: 10 },
+    ]
+    const bridges = {
+      CCTPProver: {
+        deployArgs: ['transmitter'],
+        args: {
+          domainConfig: {
+            $withoutOwnChain: [{ domain: 0, chainId: 1 }, domains[1]],
+          },
+          maxPairsConfig: [{ domain: 5, maxPairs: 6 }],
+        },
+        source: `address public immutable TRANSMITTER;
+            uint32 public immutable LOCAL_DOMAIN;
+            struct Cap { uint32 domain; uint16 maxPairs; }
+            constructor(address transmitter, bytes32[] memory provers,
+              Domain[] memory domainConfig, Cap[] memory maxPairsConfig) {
+              TRANSMITTER = transmitter;
+              LOCAL_DOMAIN = ITransmitter(transmitter).localDomain();
+              require(domainConfig[0].domain != LOCAL_DOMAIN);
+            }`,
+      },
+      CCIPProver: {
+        deployArgs: ['router'],
+        args: { domainConfig: domains },
+        source: `address public immutable ROUTER;
+            constructor(address router, bytes32[] memory provers,
+              Domain[] memory domainConfig) { ROUTER = router; }`,
+      },
+      LayerZeroProver: {
+        deployArgs: ['endpoint', 'delegate'],
+        args: { domainConfig: domains },
+        source: `address public immutable ENDPOINT;
+            constructor(address endpoint, address delegate, bytes32[] memory provers,
+              Domain[] memory domainConfig) {
+              ENDPOINT = endpoint;
+              IEndpoint(endpoint).setDelegate(delegate);
+            }`,
+      },
+    }
+    updateFixture<ReleaseConfig>(root, 'instances', ({ production }) => {
+      for (const [name, { args, deployArgs, source: body }] of Object.entries(
+        bridges,
+      )) {
+        production[name] = {
+          contract: `contracts/${name}.sol:${name}`,
+          args: { provers: ['@self'], ...args },
+          deployArgs,
+        }
+        fs.writeFileSync(
+          source(root, name),
+          `// SPDX-License-Identifier: MIT
+            pragma solidity ^0.8.26;
+            interface ITransmitter { function localDomain() external view returns (uint32); }
+            interface IEndpoint { function setDelegate(address delegate) external; }
+            contract ${name} {
+              struct Domain { uint64 domain; uint64 chainId; }
+              ${body}
+              function version() external pure returns (string memory) { return "0.0.0"; }
+            }`,
+        )
+      }
+      production.AggregatorProver.args.members = [
+        '@HyperProver',
+        ...Object.keys(bridges).map((name) => `@${name}`),
+      ]
+    })
+    updateFixture<SaltsConfig>(root, 'salts', ({ production }) => {
+      for (const name of Object.keys(bridges)) production[name] = { salt: 0 }
+    })
+    updateFixture<Record<string, { instances: string[] }>>(
+      root,
+      'topology',
+      (topology) => {
+        for (const chain of ['1', '10']) {
+          topology[chain].instances.splice(2, 0, ...Object.keys(bridges))
+        }
+      },
+    )
+    type SourcePins = {
+      chains: Record<
+        string,
+        Omit<ProtocolPins['chains'][string], 'layerzero'> & {
+          layerzero?: { endpoint: Hex }
+        }
+      >
+    }
+    updateFixture<SourcePins>(root, 'protocol-pins', ({ chains }) => {
+      for (const chain of ['1', '10']) {
+        chains[chain].cctp = {
+          messageTransmitter: transmitter,
+          tokenMessenger: endpoint,
+          tokenMinter: router,
+          usdc: transmitter,
+        }
+        chains[chain].ccip = { router }
+        chains[chain].layerzero = { endpoint }
+      }
+    })
+
+    build(root, '1.0.0')
+    const assets = dist(root)
+    const wiring = JSON.parse(assets['wiring.json'])
+    const { chains } = wiring
+    const runtime = (name: string, values: Hex[]): Hex =>
+      runtimeWithImmutables(
+        JSON.parse(assets[`${name}.artifact.json`]).deployedBytecode,
+        values,
+      )
+
+    expect(chains['1'].contracts.CCTPProver).toMatchObject({
+      constructor: {
+        transmitter,
+        domainConfig: [{ domain: '2', chainId: '10' }],
+      },
+      runtimeCodeHash: runtime('CCTPProver', [transmitter, '0x00']),
+    })
+    expect(chains['10'].contracts.CCTPProver).toMatchObject({
+      constructor: {
+        transmitter,
+        domainConfig: [{ domain: '0', chainId: '1' }],
+      },
+      runtimeCodeHash: runtime('CCTPProver', [transmitter, '0x02']),
+    })
+    expect(chains['1'].contracts.CCIPProver).toMatchObject({
+      constructor: { router },
+      runtimeCodeHash: runtime('CCIPProver', [router]),
+    })
+    const layerzero = chains['1'].contracts.LayerZeroProver
+    expect(layerzero.constructor).toMatchObject({
+      endpoint,
+      delegate: DEPLOYER,
+    })
+    expect(layerzero.runtimeCodeHash).toBe(
+      runtime('LayerZeroProver', [endpoint]),
+    )
+
+    const dir = path.join(root, 'dist')
+    const pins: ProtocolPins = JSON.parse(assets['protocol-pins.json'])
+    pins.chains['1'].layerzero = { endpoint, delegate: router }
+    layerzero.constructor.delegate = router
+    fs.writeFileSync(
+      path.join(dir, 'protocol-pins.json'),
+      JSON.stringify(pins, null, 2) + '\n',
+    )
+    fs.writeFileSync(
+      path.join(dir, 'wiring.json'),
+      JSON.stringify(wiring, null, 2) + '\n',
+    )
+    rewriteChecksums(dir)
+    expect(() => verifyDist(dir, 'e')).toThrow(
+      'chain 1 LayerZero delegate is not the release deployer',
+    )
   })
 
   it('moves only a salted HyperProver and its dependent aggregators', () => {
@@ -701,25 +944,7 @@ describe('buildRelease', () => {
       const dir = path.join(checkout(), 'dist')
       fs.cpSync(path.join(firstRoot, 'dist'), dir, { recursive: true })
       change(dir)
-      const sha = (file: string): string =>
-        createHash('sha256')
-          .update(fs.readFileSync(path.join(dir, file)))
-          .digest('hex')
-      const files = fs
-        .readdirSync(dir)
-        .filter((file) => file !== 'SHA256SUMS')
-        .sort()
-      rewrite(dir, 'release-manifest.json', (manifest) => {
-        manifest.assets = Object.fromEntries(
-          files
-            .filter((file) => file !== 'release-manifest.json')
-            .map((file) => [file, sha(file)]),
-        )
-      })
-      fs.writeFileSync(
-        path.join(dir, 'SHA256SUMS'),
-        files.map((file) => `${sha(file)}  ${file}\n`).join(''),
-      )
+      rewriteChecksums(dir)
       return () => verifyDist(dir, 'e')
     }
     const rewrite = <T = Record<string, unknown>>(
@@ -731,7 +956,12 @@ describe('buildRelease', () => {
         fs.readFileSync(path.join(dir, file), 'utf8'),
       )
       change(content)
-      fs.writeFileSync(path.join(dir, file), JSON.stringify(content))
+      fs.writeFileSync(
+        path.join(dir, file),
+        file === 'wiring.json'
+          ? JSON.stringify(content, null, 2) + '\n'
+          : JSON.stringify(content),
+      )
     }
 
     expect(tampered(() => undefined)).not.toThrow()
@@ -792,6 +1022,16 @@ describe('buildRelease', () => {
         }),
       ),
     ).toThrow('runtimeCodeHash is not a bytes32 for 10 Portal creates executor')
+    expect(
+      tampered((dir) =>
+        rewrite<any>(dir, 'wiring.json', (wiring) => {
+          wiring.chains['10'].contracts.HyperProver.runtimeCodeHash =
+            wiring.chains['1'].contracts.HyperProver.runtimeCodeHash
+        }),
+      ),
+    ).toThrow(
+      'runtimeCodeHash does not follow from the release for 10 HyperProver',
+    )
     expect(
       tampered((dir) =>
         rewrite(dir, 'HyperProver.artifact.json', (artifact) => {
@@ -878,6 +1118,10 @@ describe('buildRelease', () => {
     // A chain with no bridge prover: adding one would change every peer's lanes
     topology['12'] = { name: 'Another fixture chain', instances: ['Portal'] }
     fs.writeFileSync(file, JSON.stringify(topology))
+    const pinsFile = path.join(root, 'release', 'protocol-pins.json')
+    const pins = JSON.parse(fs.readFileSync(pinsFile, 'utf8'))
+    pins.chains['12'] = { portal: pins.chains['1'].portal }
+    fs.writeFileSync(pinsFile, JSON.stringify(pins))
 
     const second = build(root, '1.1.0', first.addresses)
     const manifest = (root: string) =>
