@@ -271,6 +271,6 @@ contract MetaProver is IMetalayerRecipient, MessageBridgeProver {
      * @return Version string in semantic format
      */
     function version() external pure returns (string memory) {
-        return "0.0.0";
+        return "3.0.0";
     }
 }

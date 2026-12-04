@@ -30,7 +30,7 @@ contract TestProver is BaseProver {
     constructor(address _portal) BaseProver(_portal) {}
 
     function version() external pure returns (string memory) {
-        return "2.12.0";
+        return "3.0.0";
     }
 
     /**
