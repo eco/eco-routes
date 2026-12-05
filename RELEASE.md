@@ -319,6 +319,11 @@ are still deployment inputs.
 The launch topology lists each chain's local prover separately from its
 aggregator members. Polymer and Meta artifacts ship without deployment targets.
 
+Before approving a release that adds a Solana-capable Polymer instance or
+changes its verifier, confirm that the configured `_crossL2ProverV2` on that
+chain implements `validateSolLogs(bytes)` and returns `(uint32, bytes32, string[])`.
+Check the deployed ABI; the function selector does not specify return types.
+
 The release publishes `service-addresses.json` with the resolved addresses,
 including chain overrides. Services can stage config from that file, but
 should activate it only after deployment verifies the targets they use.
