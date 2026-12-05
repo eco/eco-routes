@@ -50,8 +50,7 @@ interface ICrossL2ProverV2 {
     // CrossL2ProverV2 on Base mainnet (0x95ccEAE7...) that eco-routes already uses.
     // Selector 0xd73a8ad6 (`cast sig "validateSolLogs(bytes)"`); the selector covers the
     // argument only, so the (uint32,bytes32,string[]) return tuple must be re-verified
-    // against the deployed ABI when bumping the Polymer dependency. See .env.example for
-    // the pre-deploy probe.
+    // against the deployed ABI when bumping the Polymer dependency.
     /**
      * @notice Validates a proof of Solana program logs from Polymer's prove api.
      * @param proof The proof bytes returned by the prove api for a Solana transaction.

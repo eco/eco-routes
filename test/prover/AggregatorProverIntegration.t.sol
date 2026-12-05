@@ -288,11 +288,9 @@ contract AggregatorProverIntegrationTest is Test {
     ///      recovers — it forwards a challenge on its wrong-destination branch, so a second
     ///      `withdraw` pays — but `_validateRefund` reads the same shadowed value, never
     ///      forwards a challenge, and past `reward.deadline` refunds the creator while the
-    ///      solver who delivered goes unpaid. The mitigation is deploy-time membership
-    ///      validation (`Deploy.validateAggregatorProverMembers`), which restricts members to
-    ///      provers whose `destination` is attested (by
-    ///      `MessageBridgeProver._handleCrossChainMessage`, or by `PolymerProver.validate`'s
-    ///      header check); the asymmetry itself remains in `IntentSource`.
+    ///      solver who delivered goes unpaid. Release validation limits membership to
+    ///      declared bridge prover instances on the same chain and checks their configured
+    ///      domain tables. It does not change the asymmetry in `IntentSource`.
     ///      When that asymmetry is fixed, this test MUST be updated to assert the fixed
     ///      behaviour.
     function test_refund_shadowedProofRefundsCreator_knownLimitation() public {

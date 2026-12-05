@@ -17,7 +17,7 @@ export const TRON_CHAIN_ID = 728126428n
 export const SOLANA_CHAIN_ID = 1399811149n
 /** Polymer's identifier for Solana (confirmed on mainnet 2026-09-24). */
 export const SOLANA_POLYMER_CHAIN_ID = 2n
-/** PolymerProver `maxLogDataSize`, as Deploy.s.sol and the deployer pass it. */
+/** `maxLogDataSize` for the standalone Tron PolymerProver. */
 export const POLYMER_MAX_LOG_DATA_SIZE = 2048n
 /** AggregatorProver.MAX_MEMBERS. */
 export const AGGREGATOR_MAX_MEMBERS = 8
