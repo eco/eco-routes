@@ -9,7 +9,7 @@
  */
 import { ethers } from 'ethers'
 
-/** LayerZeroProver `minGasLimit`, as the deployer and Deploy.s.sol pass it. */
+/** `minGasLimit` for the standalone Tron LayerZeroProver. */
 export const LZ_MIN_GAS_LIMIT = 200_000n
 
 const CONSTRUCTOR_TYPES = [

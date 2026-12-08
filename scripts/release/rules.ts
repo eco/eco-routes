@@ -1,8 +1,7 @@
 /**
  * What a release configuration must satisfy before anything is built.
  *
- * The contract rules below were checks in scripts/Deploy.s.sol. They run when
- * the release is built because every value they cover is immutable once
+ * These checks run at release time because the values are immutable once
  * deployed, and a published release cannot be corrected.
  */
 import {

@@ -136,7 +136,7 @@ A moved EVM or Tron prover is trusted on Solana only after the SVM side deploys 
 ## What this skill never does
 
 - Dispatch, approve, fund or edit settings without the authorization above, or approve its own job.
-- Deploy with `scripts/Deploy.s.sol`, `forge script`, `cast send` or any path but the Deploy workflow. Foundry deploy scripts are for local networks; they do not reach a release's addresses.
+- Deploy a published Routes release outside the Deploy workflow. Local Anvil setup and standalone operational scripts do not deploy the released instances.
 - Raise a fee, replace a pending transaction or sign a second deployment for the same instance on a chain.
 - Redeploy because verification is red, or change a salt or chain setting to escape a `Foreign` without a new reviewed release.
 - Accept Solana peer IDs, chain membership or addresses from a person or a dispatch input.

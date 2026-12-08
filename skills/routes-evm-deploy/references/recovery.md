@@ -72,7 +72,7 @@ Standalone Verify writes an Actions artifact; it does not attach attested eviden
 - Continue a chain past an unknown outcome, by hand or by script.
 - Edit `plan.json`, the approved hash or the gate.
 - Change a salt, a chain setting or the topology to escape a mismatch without a reviewed release.
-- Deploy with `scripts/Deploy.s.sol` or `forge script` beside the pipeline.
+- Use local or standalone deployment commands to recover a published Routes release.
 
 ## Mixed releases
 

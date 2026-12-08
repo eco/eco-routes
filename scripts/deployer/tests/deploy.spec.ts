@@ -770,6 +770,38 @@ describeE2e('deploy on local chains', () => {
     )
   })
 
+  it('refuses to reuse a HyperProver bound to a different Portal', async () => {
+    const chain = await startChain('10')
+    const input = inputOf(built, [chain])
+    const portal = built.addresses.production.Portal.address.toLowerCase()
+    const address = built.addresses.production.HyperProver.address
+    const client = createPublicClient({ transport: http(chain.url) })
+
+    await apply(input, await makePlan(input))
+    expect(statuses(await makePlan(input))['10'].HyperProver).toBe('Live')
+
+    const runtime = await client.getCode({ address })
+    if (!runtime) throw new Error('test deployment has no HyperProver runtime')
+
+    const otherPortal = '0000000000000000000000000000000000000001'
+    const stale = runtime.replace(
+      new RegExp(portal.slice(2), 'g'),
+      otherPortal,
+    ) as Hex
+    expect(stale).not.toBe(runtime)
+    await createTestClient({
+      mode: 'anvil',
+      transport: http(chain.url),
+    }).setCode({ address, bytecode: stale })
+    const plan = await makePlan(input)
+
+    expect(plan.approvable).toBe(false)
+    expect(statuses(plan)['10']).toMatchObject({
+      HyperProver: 'Foreign',
+      AggregatorProver: 'Unsupported',
+    })
+  })
+
   it('refuses a wrong genesis hash', () => {
     return startChain('11').then((chain) => {
       const wrong = { ...chain, genesisHash: `0x${'00'.repeat(32)}` as Hex }

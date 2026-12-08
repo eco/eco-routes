@@ -186,19 +186,10 @@ contract AggregatorProver is IProver, ERC165, Whitelist {
      *      any length check runs, so a member returning gigabytes of data
      *      still costs us quadratic memory-expansion gas; a member that
      *      simply burns gas without returning is the same failure mode by a
-     *      different mechanism. This is tolerated because deploy-time
-     *      validation (`Deploy.validateAggregatorProverMembers`) only duck-types
-     *      each member — it probes the shape of `provenIntents(bytes32)`,
-     *      `chainIdByDomain(uint64)` on every member other than the run's own
-     *      PolymerProver, and any configured domain lanes — checks that any
-     *      contract implementing those functions passes, not a
-     *      guarantee of `MessageBridgeProver`-descended or repo-built
-     *      bytecode. It guards against an operator's config mistake (e.g. a
-     *      non-bridge-attested or unrelated address), not against a
-     *      deliberately malicious member contract. That validator also
-     *      assumes NON-PROXY member bytecode: a proxy whose fallback returned
-     *      a plausible 64-byte payload could defeat the shape checks above;
-     *      it does not defend against a malicious proxy member.
+     *      different mechanism. The release pipeline checks that members are
+     *      declared bridge prover instances on the same host and validates
+     *      their configured domain tables. It does not probe arbitrary member
+     *      interfaces or make malicious members safe.
      *
      *      No per-member gas cap by design: a cap would silently skip an honest
      *      member whose read exceeds it, leaving a delivered solver unpayable
@@ -232,13 +223,12 @@ contract AggregatorProver is IProver, ERC165, Whitelist {
      *      challenge on its wrong-destination branch, so a second `withdraw`
      *      pays, but `_validateRefund` reads the same shadowed value, never
      *      forwards a challenge, and past `reward.deadline` refunds the
-     *      creator while the solver who delivered goes unpaid. The mitigation
-     *      is `Deploy.validateAggregatorProverMembers`, which admits only
-     *      provers whose `destination` is attested: `MessageBridgeProver`
-     *      descendants (`HyperProver`, `MetaProver`, `LayerZeroProver`,
-     *      `CCTPProver`), which cross-check it against the bridge origin
-     *      domain in `_handleCrossChainMessage`, and `PolymerProver`, whose
-     *      `validate` reverts unless Polymer's attested chain equals the
+     *      creator while the solver who delivered goes unpaid. Release
+     *      validation admits only provers whose `destination` is attested:
+     *      `MessageBridgeProver` descendants (`HyperProver`, `MetaProver`,
+     *      `LayerZeroProver`, `CCIPProver`, `CCTPProver`), which check it against
+     *      the bridge origin domain, and `PolymerProver`, whose `validate`
+     *      reverts unless Polymer's attested chain equals the
      *      chain-ID header the destination Portal wrote (the same `CHAIN_ID`
      *      that Portal hashes every intent it fulfills with).
      *
@@ -246,17 +236,12 @@ contract AggregatorProver is IProver, ERC165, Whitelist {
      *      `MetaProver` resolve an unregistered domain via
      *      `chainId != 0 ? chainId : originDomain`, so they do NOT fail closed:
      *      an omitted lane records `destination = originDomain`, a non-zero and
-     *      plausible-looking WRONG chain id. For those two the deploy validator
-     *      therefore also REQUIRES a non-empty domain config and round-trips
-     *      every configured lane, so "bridge-attested" does not silently reduce
-     *      to "the bridge's domain id happens to equal the chain id".
-     *      `LayerZeroProver` needs no such requirement: its strict
-     *      domain->chainId map has no fallback and reverts `UnregisteredDomain`.
+     *      plausible-looking WRONG chain id. Release validation requires
+     *      explicit domain config and checks it against the release topology,
+     *      rather than relying on that fallback. `LayerZeroProver` has no
+     *      fallback and reverts `UnregisteredDomain`.
      *
-     *      Members admitted through
-     *      `AGGREGATOR_PROVER_ALLOW_UNVERIFIED_MEMBERS` skip the per-lane check
-     *      entirely and are audited out-of-band. The withdraw/refund asymmetry
-     *      itself remains in `IntentSource`.
+     *      The withdraw/refund asymmetry itself remains in `IntentSource`.
      * @param intentHash The intent hash to query
      * @return First non-zero member proof, or a zero ProofData if none
      */
