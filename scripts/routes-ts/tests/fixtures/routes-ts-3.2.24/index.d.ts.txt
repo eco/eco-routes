@@ -1,0 +1,50 @@
+export declare const EcoProtocolAddresses: {
+    readonly "1": {
+        readonly Portal: "0xEC000769A73b70e16f361a442292500b3BCf4A85";
+        readonly HyperProver: "0xEC08fb4647f3f50d1162a578d481266687C60fc5";
+        readonly PolymerProver: "0xEC0DeD087Ee6C55991Bb4D4567ca1134c5353Ed6";
+        readonly MetaProver: "0x0000000000000000000000000000000000000000";
+        readonly CcipProver: "0xEC0B53A81C996da376F125E541E40082815CDcDc";
+        readonly LayerZeroProver: "0x0000000000000000000000000000000000000000";
+    };
+    readonly "8453": {
+        readonly Portal: "0xEC000769A73b70e16f361a442292500b3BCf4A85";
+        readonly HyperProver: "0xEC08fb4647f3f50d1162a578d481266687C60fc5";
+        readonly PolymerProver: "0xEC0DeD087Ee6C55991Bb4D4567ca1134c5353Ed6";
+        readonly MetaProver: "0x0000000000000000000000000000000000000000";
+        readonly CcipProver: "0xEC0B53A81C996da376F125E541E40082815CDcDc";
+        readonly LayerZeroProver: "0x0000000000000000000000000000000000000000";
+    };
+    readonly "728126428": {
+        readonly Portal: "0x27262594c6088865ac3e7ac20f401af3bd379b1b"; // TDYD42VmbScmqYkqG97aLgRN74Dqq9Fuva
+        readonly PolymerProver: "0xc65bdb3a1a97a1a60eeeff84d816a76183b43547"; // TU42qLG4ixTZ56jYFVAke32DmTcEkiU4zv
+        readonly HyperProver: "0x0000000000000000000000000000000000000000";
+        readonly MetaProver: "0x0000000000000000000000000000000000000000";
+        readonly CcipProver: "0x0000000000000000000000000000000000000000";
+        readonly LayerZeroProver: "0x0000000000000000000000000000000000000000"; // TFu38RELzp7jdR9s7vj4JSpw2kFuTSAq3E
+    };
+    readonly "1399811149": {
+        readonly Portal: "0xca542f97103ea70daa48b4a15f9fd1c0a21a50bfac60a57717fc305f495f5245"; // EcoowmRRrMyYtQCuh5fCvMDWcD6B9ZDZkpgedf2bWKXi
+        readonly HyperProver: "0xca5398d9f300d010fb96a40ade32fb32a0d9ca803e77cd2d8eaa9a53052e9ef8"; // EcoHjwFYKtiHp5ZuFQBc87GDikm9Lc5EYapKywjNAQQF
+        readonly MetaProver: "0x0000000000000000000000000000000000000000";
+        readonly PolymerProver: "0xca53b5510539b36b8d3d9e3042a70a9950a763fada634b24cc19ba96b924c58c"; // EcoPSkJe6BYMwkuYmpsEbhHX3ikDbnG2BdwavGquSwRV
+        readonly CcipProver: "0x0000000000000000000000000000000000000000";
+        readonly LayerZeroProver: "0x0000000000000000000000000000000000000000";
+    };
+    readonly "56-staging": {
+        readonly Portal: "0xfD12115CD8F37C7667050eD8499EDa6B9d9c03bA";
+        readonly HyperProver: "0x7cE7467adDCffB7E547826317c38C99D7F9F49fF";
+        readonly MetaProver: "0x0000000000000000000000000000000000000000";
+        readonly PolymerProver: "0x0000000000000000000000000000000000000000";
+        readonly CcipProver: "0x0000000000000000000000000000000000000000";
+        readonly LayerZeroProver: "0x0000000000000000000000000000000000000000";
+    };
+
+ * An array of all the chain ids of the eco protocol, including the different environments.
+ */
+export declare const EcoChainIdsEnvArray: EcoChainIdsEnv[];
+/**
+ * An array of all the chain ids of the eco protocol, excluding the different environments.
+ */
+export declare const EcoChainIdsArray: EcoChainIds[];
+export declare function getContractAddress<T extends EcoChainIdsEnv>(chainId: T, contractName: ContractName<T>): Hex;

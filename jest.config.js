@@ -5,6 +5,7 @@ module.exports = {
   testMatch: [
     '**/scripts/release/tests/**/*.spec.ts',
     '**/scripts/tron/tests/**/*.spec.ts',
+    '**/scripts/routes-ts/tests/**/*.spec.ts',
     '**/scripts/cctp/tests/**/*.spec.ts',
     '**/scripts/deployer/tests/**/*.spec.ts',
   ],
